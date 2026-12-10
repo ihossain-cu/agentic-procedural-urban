@@ -1,7 +1,11 @@
-# The two generators, from GitHub. For local development next to their folders, use instead:
+# The two generators, from GitHub, pinned to tested commits. When you move a pin, update
+# COMPATIBLE in tests/test_versions.py to the new package versions and run pytest -q.
+# For local development next to their folders, use instead:
 #   pip install -e ../agentic-procedural-buildings -e ../agentic-procedural-plants
-agentic-procedural-buildings @ git+https://github.com/ihossain-cu/agentic-procedural-buildings
-agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants
+# buildings 0.2.0 (pba)
+agentic-procedural-buildings @ git+https://github.com/ihossain-cu/agentic-procedural-buildings@22d0d532f419709434ac34de2eccd1d49f52088f
+# plants 0.5.0 (flora)
+agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants@91e70a33e313d4c58e0be6ac32c8c8f5bd845b6f
 pydantic>=2.7
 pillow>=10.0
 mcp>=2.0,<3
