@@ -38,9 +38,9 @@ The goal is a city hierarchy (city plan → districts → blocks and parcels →
 
 | Aerial | Street level | Top-down |
 |---|---|---|
-| ![Aerial render](docs/render_aerial.png) | ![Street-level render](docs/render_street.png) | ![Top-down render](docs/render_top.png) |
+| ![Aerial render](docs/render_aerial.png) | ![Street-level render, full-detail plants](docs/render_street_hd.png) | ![Top-down render](docs/render_top.png) |
 
-*Blender renders (Workbench) of town seed 6 in one scene with shared meshes: aerial, eye level on a main road coming into town, and top-down.*
+*Blender renders (Workbench) of town seed 6 in one scene with shared meshes: aerial, eye level on a main road coming into town with full-detail plants and lane markings (about 7 million faces), and top-down.*
 
 *Close-up: terraces and shops built to the street line in the centre and along the main roads, detached houses in gardens further out, a park, street trees on every sidewalk, and the river crossed by a bridge.*
 
