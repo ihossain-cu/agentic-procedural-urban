@@ -167,7 +167,7 @@ Requires Python 3.10+ and, for rendering, Blender 4.x or 5.x (`blender` on your 
 ```bash
 git clone https://github.com/ihossain-cu/agentic-procedural-urban && cd agentic-procedural-urban
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt            # installs both generators from GitHub
+pip install -r requirements.txt            # installs both generators from GitHub, pinned to tested commits
 
 pytest -q                                  # layout, scene format and runner tests; no Blender needed
 python -m urban.town --plan town_plan.png  # lay out a town and draw its plan, no Blender
@@ -179,6 +179,8 @@ python -m urban.agent.cli --prompt "a market town on a river with a planned grid
 python -m urban.agent.cli --prompt "..." --export-name market_town_hd --detail full   # high-detail render and export
 python -m urban.town --render --save-blend town.blend   # keep the scene to explore in Blender
 ```
+
+`requirements.txt` pins buildings 0.2.0 and plants 0.5.0 to the commits these tests ran against; `tests/test_versions.py` fails with a plain message if another version is installed. To move a pin, change the commit hash and the version in that test together, then run `pytest -q`.
 
 To develop alongside the two generators, clone all three repositories into the same folder and install them in editable mode instead:
 
