@@ -1,0 +1,430 @@
+"""A whole generated town: grown streets, blocks, land use, lots, buildings and plants, as one scene.
+
+    python -m urban.generate --seed 3 --plan town.png         # plan view, no Blender
+    python -m urban.generate --seed 3 --render                # aerial, top-down and street-level renders
+    python -m urban.generate --seeds 0 1 2 3 --plan docs/     # several towns
+
+Land use follows how towns are usually arranged: the old centre and the main roads near it carry shops
+and terraces built to the street line, the rest is houses in gardens, with a few parks, plazas and green
+river banks. Buildings face their street; trees line every street, fill the parks and stand in gardens.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import random
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .blocks import Block, find_blocks
+from .designs import catalog
+from .geom2d import Polygon, add, centroid, dist, heading, mul, point_in_polygon, polyline_buffer, signed_area, unit
+from .lots import Lot, fit_rect, split_lots
+from .meshes import building_mesh, plant_meshes
+from .streets import WIDTH, StreetPlan, StreetSettings, grow_streets
+from .town import Town
+from .vegetation import keys_by_species, poisson_disk, scatter
+
+COLORS = {"marking": "#e8e4d8", "country": "#9fb57f", "water": "#6f9fc4", "street": "#55575a", "main": "#4a4c50",
+          "sidewalk": "#b8b2a6", "bank": "#8fae6a", "paving": "#c9bfa8", "yard": "#93a96e",
+          "lawn": "#6f9a4f", "court": "#a7a58a"}
+# ground layers, bottom to top, far enough apart not to flicker in distant views: the green bank, the
+# river over it, streets and bridges over the river, then sidewalks a kerb's height above the street and
+# the land behind them
+Z = {"country": 0.0, "bank": 0.05, "water": 0.10, "local": 0.15, "main": 0.18, "sidewalk": 0.25, "land": 0.30}
+
+USES = {  # lot size (m^2), lot depth and frontage (m), building kinds, setback and side gap (m)
+    "centre": dict(target=260, depth=26, frontage=5.5, kinds=("rowhouse", "commercial"), setback=0.3, gap=0.0),
+    "mixed": dict(target=420, depth=30, frontage=8.0, kinds=("commercial", "rowhouse"), setback=0.5, gap=0.0),
+    "residential": dict(target=480, depth=28, frontage=12.0, kinds=("house",), setback=4.0, gap=1.5),
+}
+
+
+@dataclass
+class TownSpec:
+    streets: StreetSettings = field(default_factory=StreetSettings)
+    designs: dict = field(default_factory=lambda: {"house": 14, "rowhouse": 8, "commercial": 8, "civic": 3})
+    park_share: float = 0.08                  # of built blocks
+    plant_varieties: int = 3
+    plant_detail: str = "lowpoly"             # "full" for high-detail plants (about 8x the faces)
+    street_species: tuple[str, ...] = ("maple", "oak", "birch", "poplar")
+    main_species: str = "oak"
+    park_mix: dict = field(default_factory=lambda: {"oak": 3, "maple": 3, "birch": 2, "pine": 2, "willow": 1})
+    bank_mix: dict = field(default_factory=lambda: {"willow": 3, "poplar": 2, "birch": 1})
+    garden_mix: dict = field(default_factory=lambda: {"shrub": 3, "birch": 1, "maple": 1, "pine": 1})
+    tree_spacing: float = 12.0
+    seed: int = 0
+
+
+def land_use(plan: StreetPlan, blocks: list[Block], spec: TownSpec, rng: random.Random) -> dict[int, str]:
+    R = plan.settings.radius
+    core = plan.settings.core_radius * R
+    use = {}
+    built = [b for b in blocks if b.kind == "built"]
+    for b in built:
+        r = dist(b.centre, plan.centre)
+        on_main = "main" in b.edge_kinds
+        if r < core * 1.05:
+            use[b.id] = "centre"
+        elif on_main and r < 0.6 * R:
+            use[b.id] = "mixed"
+        else:
+            use[b.id] = "residential"
+    # parks: mid-sized blocks between the centre and the edge, off the main roads, spread out
+    cands = sorted((b for b in built if 0.15 * R < dist(b.centre, plan.centre) < 0.75 * R and "main" not in b.edge_kinds
+                    and 1500 < b.area < 9000), key=lambda b: rng.random())
+    chosen = []
+    for b in cands:
+        if len(chosen) >= max(1, round(spec.park_share * len(built))):
+            break
+        if all(dist(b.centre, c.centre) > 0.3 * R for c in chosen):
+            chosen.append(b)
+            use[b.id] = "park"
+    for b in blocks:
+        if b.kind != "built":
+            use[b.id] = b.kind                     # plaza, riverside
+    return use
+
+
+def _rect_bounds(corners):
+    xs, ys = zip(*corners)
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def _pose(lot: Lot, key: str, local: dict, corners, setback: float):
+    """Placement that puts the design's front face on the front edge of `corners`, facing the street."""
+    x0, x1, y0, y1 = local[key]
+    n = lot.inward
+    rot = math.degrees(math.atan2(n[1], n[0])) - 90.0          # local +y (the back) points into the lot
+    th = math.radians(rot)
+    ux, uy = math.cos(th), math.sin(th)                        # local +x in the world
+    front_mid = mul(add(corners[0], corners[1]), 0.5)
+    cx = (x0 + x1) / 2
+    ox = front_mid[0] - (ux * cx - uy * y0)
+    oy = front_mid[1] - (uy * cx + ux * y0)
+    return {"x": round(ox, 2), "y": round(oy, 2), "rotation_deg": round(rot, 1)}
+
+
+def place_terrace(lot: Lot, use: str, designs: dict, local: dict, rng: random.Random) -> list:
+    """Town-centre frontage: buildings side by side along the whole street edge, no gaps, as in a terrace
+    or a high street. Each picks a design that fits the space left."""
+    rules = USES[use]
+    if not lot.front:
+        return []
+    L = lot.frontage
+    options = [k for k in designs if k.rsplit("_", 1)[0] in rules["kinds"]]
+    out, pos = [], 0.3
+    while pos < L - 5.0:
+        rng.shuffle(options)
+        placed = False
+        for key in options:
+            x0, x1, y0, y1 = local[key]
+            w, d = x1 - x0, y1 - y0
+            if pos + w > L - 0.3:
+                continue
+            corners = fit_rect(lot, w, d, rules["setback"], at=pos + w / 2)
+            if corners is None:
+                continue
+            out.append((key, _pose(lot, key, local, corners, rules["setback"]), corners))
+            pos += w + 0.05
+            placed = True
+            break
+        if not placed:
+            pos += 3.0                     # a passage or yard entrance, then try again
+    return out
+
+
+def place_building(lot: Lot, use: str, designs: dict, local: dict, rng: random.Random):
+    """The largest design of a suitable kind that fits the lot, facing its street."""
+    rules = USES[use]
+    if not lot.front:
+        return None
+    big = lot.area > 1400 and use in ("centre", "mixed") and rng.random() < 0.5
+    kinds = ("civic",) + rules["kinds"] if big else rules["kinds"]
+    options = [k for k in designs if k.rsplit("_", 1)[0] in kinds]
+    rng.shuffle(options)
+    options.sort(key=lambda k: -(local[k][1] - local[k][0]) * (local[k][3] - local[k][2]))
+    for key in options[:12]:
+        x0, x1, y0, y1 = local[key]
+        w, d = x1 - x0, y1 - y0
+        corners = fit_rect(lot, w, d, rules["setback"], rules["gap"])
+        if corners is None:
+            continue
+        return key, _pose(lot, key, local, corners, rules["setback"]), corners
+    return None
+
+
+def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | None = None) -> tuple[Town, dict]:
+    spec = spec or TownSpec()
+    st = spec.streets
+    if st.seed != spec.seed:
+        st = StreetSettings(**{**st.__dict__, "seed": spec.seed})
+    rng = random.Random(spec.seed + 101)
+    plan = grow_streets(st)
+    blocks = find_blocks(plan)
+    use = land_use(plan, blocks, spec, rng)
+
+    species = set(spec.street_species) | {spec.main_species} | set(spec.park_mix) | set(spec.bank_mix) | set(spec.garden_mix)
+    catalog_args = {"species": {s: spec.plant_varieties for s in sorted(species)}, "seed": spec.seed}
+    raw_plants = plants if plants is not None else plant_meshes(**catalog_args, detail=spec.plant_detail)
+    keys = keys_by_species(raw_plants)
+    designs = catalog(random.Random(spec.seed + 7), spec.designs)
+    bmeshes = {k: building_mesh(s) for k, s in designs.items()}
+    local = {k: tuple(m["bbox"][:4]) for k, m in bmeshes.items()}
+
+    instances, outlines, footprints = [], [], []
+    ground = _ground(plan, blocks, use)
+    groups: Counter = Counter()
+    all_lots: list[Lot] = []
+
+    for b in blocks:
+        u = use[b.id]
+        if u in USES and b.land:
+            r = USES[u]
+            lots = split_lots(b.land, r["target"] * rng.uniform(0.85, 1.2), rng, max_depth=r["depth"],
+                              min_frontage=r["frontage"], block=b.id)
+            for lot in lots:
+                lot.use = u
+                all_lots.append(lot)
+                if u in ("centre", "mixed") and not (lot.area > 1400 and rng.random() < 0.4):
+                    row = place_terrace(lot, u, designs, local, rng)
+                else:
+                    one = place_building(lot, u, designs, local, rng)
+                    row = [one] if one else []
+                for key, pl, corners in row:
+                    instances.append((key, pl))
+                    outlines.append((key, corners))
+                    footprints.append((key, _rect_bounds(corners)))
+                    groups["buildings"] += 1
+                    groups[f"buildings {key.rsplit('_', 1)[0]}"] += 1
+                    if u == "residential":                    # a tree or shrubs in the garden
+                        garden = scatter(lot.poly, spec.garden_mix, keys, rng, 5.0,
+                                         avoid=[_rect_bounds(corners)], margin=2.0, scale=(0.5, 0.75), max_points=2)
+                        instances += garden
+                        groups["garden plants"] += len(garden)
+                if not row:
+                    groups["empty lots"] += 1
+        elif u == "park" and b.land:
+            trees = scatter(b.land, spec.park_mix, keys, rng, 9.0, margin=0.0)
+            near = [(p["x"] - 2.5, p["x"] + 2.5, p["y"] - 2.5, p["y"] + 2.5) for _, p in trees]
+            shrubs = scatter(b.land, {"shrub": 1}, keys, rng, 4.0, avoid=near, margin=1.0, scale=(0.7, 1.2),
+                             max_points=int(math.sqrt(b.area)))
+            instances += trees + shrubs
+            groups["park trees"] += len(trees)
+            groups["park shrubs"] += len(shrubs)
+        elif u == "riverside" and b.sidewalk:
+            pts = [p for p in poisson_disk(b.sidewalk, 10.0, rng)
+                   if not point_in_polygon(p[0], p[1], _wide_river(plan))]
+            for x, y in pts:
+                sp = _pick(rng, spec.bank_mix)
+                instances.append((rng.choice(keys[sp]), {"x": round(x, 2), "y": round(y, 2),
+                                  "rotation_deg": round(rng.uniform(-180, 180), 1), "scale": round(rng.uniform(0.8, 1.05), 3)}))
+            groups["riverbank trees"] += len(pts)
+
+    trees = _street_trees(plan, blocks, spec, keys, rng)
+    instances += trees
+    groups["street trees"] = len(trees)
+
+    meshes = {**bmeshes, **raw_plants}
+    used = {k for k, _ in instances}
+    xs, ys = zip(*plan.boundary)
+    pad = 60.0
+    extent = (min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad)
+    plants_in_scene = [k for k, _ in instances if k in raw_plants]
+    stats = {
+        **plan.stats, "blocks": len(blocks), "land_use": dict(Counter(use.values())), "lots": len(all_lots),
+        **dict(groups), "plants": len(plants_in_scene), "instances": len(instances),
+        "building_designs": len({k for k in used if k in designs}), "plant_varieties": len({k for k in used if k in raw_plants}),
+        "faces_in_scene": sum(len(meshes[k]["faces"]) for k, _ in instances),
+        "extent_m": [round(extent[1] - extent[0]), round(extent[3] - extent[2])],
+    }
+    cameras = _cameras(plan)
+    town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines)
+    town.plant_catalog = catalog_args if plants is None else None    # stand-in plants cannot be rebuilt
+    return town, {"plan": plan, "blocks": blocks, "use": use, "lots": all_lots}
+
+
+def with_plant_detail(town: Town, detail: str) -> Town:
+    """The same town with its plants rebuilt at another level of detail: same species, varieties,
+    positions and sizes, only the meshes change. Used to render or export a town in high detail after
+    planning it in low detail."""
+    from dataclasses import replace
+
+    cat = getattr(town, "plant_catalog", None)
+    if not cat:
+        raise ValueError("this town has no plant catalogue to rebuild (made with stand-in plants?)")
+    plants = plant_meshes(**cat, detail=detail)
+    meshes = {k: (plants[k] if k in plants else m) for k, m in town.meshes.items()}
+    out = replace(town, meshes=meshes, stats={**town.stats, "plant_detail": detail,
+                                              "faces_in_scene": sum(len(meshes[k]["faces"]) for k, _ in town.instances)})
+    out.plant_catalog = cat
+    return out
+
+
+def _pick(rng, weights):
+    total = sum(weights.values())
+    r = rng.uniform(0, total)
+    for k, w in weights.items():
+        r -= w
+        if r <= 0:
+            return k
+    return k
+
+
+def _wide_river(plan):
+    if not hasattr(plan, "_wide_river"):
+        plan._wide_river = polyline_buffer(plan.river, plan.settings.river_width / 2 + 3.0) if plan.river else []
+    return plan._wide_river
+
+
+def _street_trees(plan: StreetPlan, blocks: list[Block], spec: TownSpec, keys, rng) -> list:
+    """Trees on both sidewalks of every street, clear of junctions, bridges and lot entrances."""
+    g = plan.graph
+    rings = [(b.sidewalk, b.land) for b in blocks if b.sidewalk and b.kind in ("built", "plaza")]
+    river = _wide_river(plan)
+    out = []
+    sectors = plan.sectors
+    for (a, b), kind in g.kind.items():
+        p, q = g.nodes[a], g.nodes[b]
+        L = dist(p, q)
+        gap = 9.0
+        if L < 2 * gap + 4:
+            continue
+        if kind == "main":
+            sp = spec.main_species
+        else:
+            ang = heading(plan.centre, mul(add(p, q), 0.5))
+            idx = min(range(len(sectors)), key=lambda i: abs(((ang - sectors[i]["from"]) % (2 * math.pi))))
+            sp = spec.street_species[idx % len(spec.street_species)]
+        u = unit(heading(p, q))
+        n = (-u[1], u[0])
+        off = WIDTH[kind] / 2 + 1.3
+        count = int((L - 2 * gap) // spec.tree_spacing) + 1
+        start = gap + (L - 2 * gap - (count - 1) * spec.tree_spacing) / 2
+        for side in (1, -1):
+            for k in range(count):
+                t = start + k * spec.tree_spacing
+                x, y = p[0] + u[0] * t + n[0] * off * side, p[1] + u[1] * t + n[1] * off * side
+                if river and point_in_polygon(x, y, river):
+                    continue
+                if not any(point_in_polygon(x, y, s) and not (l and point_in_polygon(x, y, l)) for s, l in rings):
+                    continue
+                out.append((rng.choice(keys[sp]), {"x": round(x, 2), "y": round(y, 2),
+                            "rotation_deg": round(rng.uniform(-180, 180), 1), "scale": round(rng.uniform(0.5, 0.65), 3)}))
+    return out
+
+
+def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
+    xs, ys = zip(*plan.boundary)
+    pad = 300.0
+    country = [(min(xs) - pad, min(ys) - pad), (max(xs) + pad, min(ys) - pad), (max(xs) + pad, max(ys) + pad), (min(xs) - pad, max(ys) + pad)]
+    out = [{"points": country, "color": COLORS["country"], "z": Z["country"], "role": "country"}]
+    if plan.river_polygon:
+        out.append({"points": plan.river_polygon, "color": COLORS["water"], "z": Z["water"], "role": "water"})
+    g = plan.graph
+    for (a, b), kind in g.kind.items():
+        p, q = g.nodes[a], g.nodes[b]
+        u = unit(heading(p, q))
+        n = mul((-u[1], u[0]), WIDTH[kind] / 2)
+        quad = [add(p, mul(n, -1)), add(q, mul(n, -1)), add(q, n), add(p, n)]
+        out.append({"points": quad, "color": COLORS["main" if kind == "main" else "street"], "z": Z[kind], "role": kind})
+    for (a, b), kind in g.kind.items():                 # dashed centre lines, clear of the junctions
+        p, q = g.nodes[a], g.nodes[b]
+        L = dist(p, q)
+        u = unit(heading(p, q))
+        w = mul((-u[1], u[0]), 0.08)
+        t = WIDTH[kind] / 2 + 3.0
+        while t + 3.0 < L - WIDTH[kind] / 2 - 3.0:
+            s0, s1 = add(p, mul(u, t)), add(p, mul(u, t + 3.0))
+            out.append({"points": [add(s0, mul(w, -1)), add(s1, mul(w, -1)), add(s1, w), add(s0, w)],
+                        "color": COLORS["marking"], "z": Z[kind] + 0.025, "role": "marking"})
+            t += 9.0
+    for v, nbrs in g.adj.items():
+        if len(nbrs) < 2:
+            continue
+        kinds = [g.kind[g.key(v, w)] for w in nbrs]
+        r = max(WIDTH[k] for k in kinds) / 2
+        k = "main" if "main" in kinds else "local"
+        c = g.nodes[v]
+        out.append({"points": [add(c, mul(unit(2 * math.pi * i / 10), r)) for i in range(10)],
+                    "color": COLORS["main" if k == "main" else "street"], "z": Z[k] + 0.01, "role": k})
+    for b in blocks:
+        u = use[b.id]
+        if b.sidewalk:
+            col = COLORS["bank"] if u == "riverside" else COLORS["paving"] if u == "plaza" else COLORS["sidewalk"]
+            bank = u == "riverside"
+            out.append({"points": b.sidewalk, "color": col, "z": Z["bank" if bank else "sidewalk"],
+                        "role": "bank" if bank else "sidewalk"})
+        if b.land:
+            col = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"]}.get(u, COLORS["yard"])
+            out.append({"points": b.land, "color": col, "z": Z["land"], "role": u})
+    return out
+
+
+def _cameras(plan: StreetPlan) -> dict:
+    """Eye level on a main road coming into town, looking towards the centre."""
+    g = plan.graph
+    R = plan.settings.radius
+    best = None
+    for (a, b), k in g.kind.items():
+        if k != "main":
+            continue
+        for v in (a, b):
+            d = dist(g.nodes[v], plan.centre)
+            if best is None or abs(d - 0.55 * R) < abs(best[0] - 0.55 * R):
+                best = (d, g.nodes[v])
+    if best is None:
+        return {}
+    p = best[1]
+    toward = unit(heading(p, plan.centre))
+    side = (-toward[1] * 2.5, toward[0] * 2.5)
+    return {"street": {"location": [p[0] + side[0], p[1] + side[1], 1.7], "target": [plan.centre[0], plan.centre[1], 6.0], "lens": 24}}
+
+
+def main() -> None:
+    from .town import plan_view
+    p = argparse.ArgumentParser(description="Generate a whole town: streets, lots, buildings and plants")
+    p.add_argument("--seeds", type=int, nargs="+", default=[0])
+    p.add_argument("--radius", type=float, default=420.0)
+    p.add_argument("--no-river", action="store_true")
+    p.add_argument("--plan", help="plan view: a .png file, or a folder for several seeds")
+    p.add_argument("--render", action="store_true")
+    p.add_argument("--views", nargs="+", default=["aerial", "top", "street"])
+    p.add_argument("--resolution", type=int, default=1600)
+    p.add_argument("--engine", default="WORKBENCH", choices=["WORKBENCH", "EEVEE", "CYCLES"])
+    p.add_argument("--detail", choices=["lowpoly", "full"], default="lowpoly",
+                   help="plant detail: full has about 8x the faces (high-detail renders)")
+    p.add_argument("--save-blend")
+    p.add_argument("--workspace", default="workspace")
+    args = p.parse_args()
+    for seed in args.seeds:
+        t0 = time.time()
+        spec = TownSpec(streets=StreetSettings(radius=args.radius, river=not args.no_river), seed=seed,
+                        plant_detail=args.detail)
+        town, _ = make_generated_town(spec)
+        s = town.stats
+        print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
+              f"({s['building_designs']} designs), {s['plants']} plants, {s['lots']} lots, "
+              f"{s['instances']} objects, {s['faces_in_scene']:,} faces | land use {s['land_use']}")
+        if args.plan:
+            out = Path(args.plan)
+            if out.suffix != ".png":
+                out = out / f"town_{seed}.png"
+            print(f"   plan view: {plan_view(town, out, size=1400)}")
+        if args.render:
+            from .scene import render_scene
+            t1 = time.time()
+            res = render_scene(town.scene(), Path(args.workspace), views=tuple(args.views), resolution=args.resolution,
+                               engine=args.engine, run_id=f"generated_{seed}", save_blend=args.save_blend)
+            st = res.stats
+            print(f"   Blender: {st['unique_meshes']} meshes, {st['objects']} objects, build {st['build_seconds']} s, "
+                  f"render {st['render_seconds']} s, total {time.time() - t1:.1f} s")
+            for view, path in res.renders.items():
+                print(f"   {view}: {path}")
+
+
+if __name__ == "__main__":
+    main()

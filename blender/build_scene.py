@@ -1,0 +1,263 @@
+"""Builds and renders an urban scene inside Blender (run by urban.scene.render_scene).
+
+    blender -b --factory-startup --python blender/build_scene.py -- \
+        --scene scene.json --out-dir out/ --views aerial,top --resolution 1600 [--engine WORKBENCH] [--save-blend x.blend]
+
+scene.json: {"meshes": {key: raw mesh}, "instances": [{"key", "placement"}], "ground": [polygons],
+             "cameras": {"street": {"location": [x, y, z], "target": [x, y, z], "lens": 24}}}  (cameras optional)
+Every mesh is written once; instances are linked duplicates. Writes the renders and stats.json.
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+
+import bpy
+from mathutils import Vector
+
+
+def parse_args():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    p = argparse.ArgumentParser()
+    p.add_argument("--scene", required=True)
+    p.add_argument("--out-dir", required=True)
+    p.add_argument("--views", default="aerial,top")
+    p.add_argument("--resolution", type=int, default=1600)
+    p.add_argument("--engine", default="WORKBENCH", choices=["WORKBENCH", "EEVEE", "CYCLES"])
+    p.add_argument("--save-blend", default=None)
+    return p.parse_args(argv)
+
+
+def srgb_to_linear(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def hex_to_rgba(hex_color):
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+    return (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), 1.0)
+
+
+class Materials:
+    """One Blender material per (role, colour), shared by every object that uses it."""
+
+    def __init__(self):
+        self.cache = {}
+
+    def get(self, role, hex_color):
+        key = (role, hex_color.lower())
+        if key not in self.cache:
+            rgba = hex_to_rgba(hex_color)
+            mat = bpy.data.materials.new(f"{role}_{hex_color.lstrip('#')}")
+            mat.diffuse_color = rgba  # Workbench
+            mat.use_nodes = True
+            bsdf = mat.node_tree.nodes.get("Principled BSDF")
+            if bsdf is not None:  # Eevee / Cycles
+                bsdf.inputs["Base Color"].default_value = rgba
+                bsdf.inputs["Roughness"].default_value = 0.1 if role == "window" else 0.8
+            self.cache[key] = mat
+        return self.cache[key]
+
+
+def make_mesh(name, data, mats):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([tuple(v) for v in data["verts"]], [], [tuple(f) for f in data["faces"]])
+    for m in data["materials"]:
+        mesh.materials.append(mats.get(m["role"], m["color"]))
+    mesh.polygons.foreach_set("material_index", data["face_materials"])
+    mesh.update()
+    return mesh
+
+
+def local_bbox(data):
+    if data.get("bbox"):
+        return data["bbox"]
+    xs, ys, zs = zip(*data["verts"])
+    return [min(xs), max(xs), min(ys), max(ys), min(zs), max(zs)]
+
+
+def placed_bbox(box, pl):
+    x0, x1, y0, y1, _, z1 = box
+    sc = pl.get("scale", 1.0)
+    a = math.radians(pl.get("rotation_deg", 0.0))
+    ca, sa = math.cos(a), math.sin(a)
+    px, py = pl.get("x", 0.0), pl.get("y", 0.0)
+    pts = [(px + sc * (ca * x - sa * y), py + sc * (sa * x + ca * y)) for x in (x0, x1) for y in (y0, y1)]
+    xs, ys = zip(*pts)
+    return min(xs), max(xs), min(ys), max(ys), z1 * sc
+
+
+def add_ground(polys, mats, coll):
+    """Flat polygons as one mesh with a material per (role, colour); returns their 2-D extent."""
+    if not polys:
+        return None
+    verts, faces, fmat, mat_list, index = [], [], [], [], {}
+    for poly in polys:
+        key = (poly.get("role", "ground"), poly["color"].lower())
+        if key not in index:
+            index[key] = len(mat_list)
+            mat_list.append(mats.get(*key))
+        base = len(verts)
+        verts += [(x, y, poly.get("z", 0.0)) for x, y in poly["points"]]
+        faces.append(tuple(range(base, base + len(poly["points"]))))
+        fmat.append(index[key])
+    mesh = bpy.data.meshes.new("ground")
+    mesh.from_pydata(verts, [], faces)
+    for m in mat_list:
+        mesh.materials.append(m)
+    mesh.polygons.foreach_set("material_index", fmat)
+    mesh.update()
+    coll.objects.link(bpy.data.objects.new("ground", mesh))
+    xs, ys = zip(*[(x, y) for x, y, _ in verts])
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def make_camera(bounds, view, custom=None):
+    x0, x1, y0, y1, top = bounds
+    center = Vector(((x0 + x1) / 2, (y0 + y1) / 2, top / 2))
+    cam_data = bpy.data.cameras.new(f"cam_{view}")
+    cam = bpy.data.objects.new(f"cam_{view}", cam_data)
+    bpy.context.scene.collection.objects.link(cam)
+    if view == "top":
+        cam_data.type = "ORTHO"
+        cam_data.ortho_scale = max(x1 - x0, y1 - y0) * 1.02
+        cam.location = Vector((center.x, center.y, top + 100.0))
+    elif view == "aerial":
+        az, el = math.radians(30), math.radians(40)
+        cam_data.lens = 50.0
+        radius = math.sqrt(((x1 - x0) / 2) ** 2 + ((y1 - y0) / 2) ** 2 + (top / 2) ** 2)
+        dist = radius / math.sin(cam_data.angle / 2) * 1.02
+        direction = Vector((math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
+        cam.location = center + direction * dist
+        cam.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+        cam_data.clip_start = max(1.0, 0.05 * dist)              # depth precision for thin ground layers
+    elif view == "street":
+        # eye level; the scene may say where (e.g. down the middle of a street), else from the south edge
+        custom = custom or {}
+        cam_data.lens = custom.get("lens", 32.0)
+        cam_data.clip_start = 0.3
+        cam.location = Vector(custom.get("location", (center.x, y0 + 2.0, 1.7)))
+        target = Vector(custom.get("target", (center.x, center.y, 8.0)))
+        target.z = cam.location.z                    # a level camera keeps the buildings' verticals straight,
+        cam_data.shift_y = custom.get("shift", 0.08)  # and a small shift lowers the horizon a little: less road
+        cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
+    else:
+        raise ValueError(f"unknown view {view!r}")
+    cam_data.clip_end = max(2000.0, 3 * (x1 - x0 + y1 - y0 + top))
+    if view == "top":
+        cam_data.clip_start = 1.0
+    return cam
+
+
+def setup_render(scene, engine, res):
+    if engine == "WORKBENCH":
+        scene.render.engine = "BLENDER_WORKBENCH"
+        shading = scene.display.shading
+        shading.light = "STUDIO"
+        shading.color_type = "MATERIAL"
+        try:
+            shading.show_cavity = True
+        except AttributeError:
+            pass
+    else:
+        if engine == "EEVEE":
+            for name in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
+                try:
+                    scene.render.engine = name
+                    break
+                except TypeError:
+                    continue
+        else:
+            scene.render.engine = "CYCLES"
+            scene.cycles.samples = 64
+        sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
+        sun.data.energy = 3.0
+        sun.rotation_euler = (math.radians(50), 0, math.radians(30))
+        scene.collection.objects.link(sun)
+        world = bpy.data.worlds.new("world")
+        world.color = (0.8, 0.8, 0.8)
+        scene.world = world
+    scene.render.film_transparent = True
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA"
+    scene.render.resolution_x = res
+    scene.render.resolution_y = res
+    scene.render.resolution_percentage = 100
+    try:
+        scene.view_settings.view_transform = "Standard"
+    except TypeError:
+        pass
+
+
+def main():
+    args = parse_args()
+    t0 = time.time()
+    with open(args.scene) as fh:
+        spec = json.load(fh)
+    os.makedirs(args.out_dir, exist_ok=True)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    coll = bpy.data.collections.new("urban")
+    scene.collection.children.link(coll)
+    mats = Materials()
+    meshes = {k: make_mesh(f"mesh_{n}", d, mats) for n, (k, d) in enumerate(spec["meshes"].items())}
+    boxes = {k: local_bbox(d) for k, d in spec["meshes"].items()}
+    nfaces = {k: len(d["faces"]) for k, d in spec["meshes"].items()}
+
+    bounds = [math.inf, -math.inf, math.inf, -math.inf, 0.0]
+    ground = add_ground(spec.get("ground") or [], mats, coll)   # framing follows the objects, not the countryside
+    faces = 0
+    for n, inst in enumerate(spec["instances"]):
+        pl = inst.get("placement") or {}
+        obj = bpy.data.objects.new(f"o{n}", meshes[inst["key"]])
+        obj.location = (pl.get("x", 0.0), pl.get("y", 0.0), 0.0)
+        obj.rotation_euler = (0.0, 0.0, math.radians(pl.get("rotation_deg", 0.0)))
+        sc = pl.get("scale", 1.0)
+        obj.scale = (sc, sc, sc)
+        coll.objects.link(obj)
+        b = placed_bbox(boxes[inst["key"]], pl)
+        bounds = [min(bounds[0], b[0]), max(bounds[1], b[1]), min(bounds[2], b[2]), max(bounds[3], b[3]),
+                  max(bounds[4], b[4])]
+        faces += nfaces[inst["key"]]
+    if not spec["instances"] and ground:
+        bounds[:4] = list(ground)
+    pad = 0.06 * max(bounds[1] - bounds[0], bounds[3] - bounds[2])
+    bounds = [bounds[0] - pad, bounds[1] + pad, bounds[2] - pad, bounds[3] + pad, bounds[4]]
+    t_build = time.time() - t0
+
+    setup_render(scene, args.engine, args.resolution)
+    t1 = time.time()
+    renders = {}
+    for view in [v.strip() for v in args.views.split(",") if v.strip()]:
+        scene.camera = make_camera(bounds, view, (spec.get("cameras") or {}).get(view))
+        if args.engine == "WORKBENCH":                   # a map reads best in true, flat colours
+            scene.display.shading.light = "FLAT" if view == "top" else "STUDIO"
+        sky = view == "street"                           # at eye level, a sky instead of an empty background
+        scene.render.film_transparent = not sky
+        if sky:
+            if scene.world is None:
+                scene.world = bpy.data.worlds.new("world")
+            scene.world.color = (0.52, 0.68, 0.86)
+        path = os.path.abspath(os.path.join(args.out_dir, f"{view}.png"))
+        scene.render.filepath = path
+        bpy.ops.render.render(write_still=True)
+        renders[view] = path
+    t_render = time.time() - t1
+    if args.save_blend:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.save_blend))
+    with open(os.path.join(args.out_dir, "stats.json"), "w") as fh:
+        json.dump({
+            "renders": renders, "instances": len(spec["instances"]), "unique_meshes": len(meshes),
+            "ground_polygons": len(spec.get("ground") or []), "objects": len(coll.objects),
+            "faces_in_scene": faces, "materials": len(mats.cache),
+            "extent_m": [round(bounds[1] - bounds[0], 1), round(bounds[3] - bounds[2], 1), round(bounds[4], 1)],
+            "build_seconds": round(t_build, 2), "render_seconds": round(t_render, 2),
+            "blender_version": bpy.app.version_string,
+        }, fh, indent=2)
+
+
+if __name__ == "__main__":
+    main()

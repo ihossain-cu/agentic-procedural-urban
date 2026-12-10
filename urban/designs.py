@@ -1,0 +1,64 @@
+"""Building designs for each kind of lot, made with the buildings project's spec and validator.
+
+    house        detached house, 1-3 storeys, pitched roof, set back behind a front garden
+    rowhouse     narrow terraced house, 2-4 storeys, built to the street line
+    commercial   shops below, flats or offices above, 3-6 storeys, built to the street line
+    civic        a larger composite building (L, T, U, setback) on a big central lot
+
+Designs come in a range of sizes; a lot takes the largest design that fits it, so identical designs
+recur across the town and share meshes.
+"""
+
+from __future__ import annotations
+
+import random
+
+from pba.spec import LAYOUTS, PALETTES, BuildingSpec, _rand_details, sample_spec, validate_spec
+
+KINDS = ("house", "rowhouse", "commercial", "civic")
+
+
+def _roof(rng, w, d, kind):
+    if kind == "commercial" or (kind == "rowhouse" and rng.random() < 0.4):
+        return {"type": "flat", "parapet_height": round(rng.uniform(0.4, 1.0), 2)}
+    t = rng.choice(["gable", "gable", "hip"] + (["mansard"] if kind == "rowhouse" else []))
+    h = round(rng.uniform(2.0, min(4.5, 0.45 * min(w, d))), 2)
+    axis = "x" if kind == "rowhouse" else rng.choice(["x", "y"])     # terraces run their ridge along the street
+    return {"type": t, "height": h, "ridge_axis": axis}
+
+
+SIZES = {  # width (along the street), depth, storeys
+    "house": ((8.0, 13.0), (8.0, 11.0), (1, 3)),
+    "rowhouse": ((5.5, 9.0), (9.0, 13.0), (2, 4)),
+    "commercial": ((10.0, 24.0), (11.0, 16.0), (3, 6)),
+}
+
+
+def design(rng: random.Random, kind: str) -> BuildingSpec:
+    if kind == "civic":
+        for _ in range(50):
+            s = sample_spec(rng, rng.choice([k for k in LAYOUTS if k != "podium_tower"]))
+            if max(m.num_floors for m in s.masses) <= 6:
+                return s
+        return s
+    (w0, w1), (d0, d1), (f0, f1) = SIZES[kind]
+    for _ in range(200):
+        w, d = round(rng.uniform(w0, w1), 1), round(rng.uniform(d0, d1), 1)
+        gfh = round(rng.uniform(3.6, 4.4), 2) if kind == "commercial" else round(rng.uniform(2.9, 3.3), 2)
+        fh = round(rng.uniform(2.9, 3.4), 2)
+        mass = dict(name="main", width=w, depth=d, num_floors=rng.randint(f0, f1), roof=_roof(rng, w, d, kind))
+        det = _rand_details(rng, mass, gfh, fh, True)
+        det["facade"]["storefront"] = kind == "commercial"
+        if kind == "house":
+            det["has_balconies"] = False
+        data = dict(ground_floor_height=gfh, floor_height=fh, masses=[mass], details=[det],
+                    palette={**rng.choice(PALETTES), "window": "#2e3b4e", "door": "#5a3825"})
+        spec, _ = validate_spec(data)
+        if spec is not None:
+            return spec
+    raise RuntimeError(f"could not make a {kind} design")
+
+
+def catalog(rng: random.Random, counts: dict[str, int]) -> dict[str, BuildingSpec]:
+    """{"house_00": spec, ...} with `counts[kind]` designs of each kind."""
+    return {f"{kind}_{k:02d}": design(rng, kind) for kind, n in counts.items() for k in range(n)}

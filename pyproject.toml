@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-procedural-urban"
+version = "0.1.0"
+description = "Procedural urban environments from procedural buildings and plants, rendered in Blender"
+readme = "README.md"
+requires-python = ">=3.10"
+# Also needs the two generators, installed from their repositories (see requirements.txt):
+#   agentic-procedural-buildings (package pba) and agentic-procedural-plants (package flora)
+dependencies = ["pydantic>=2.7", "pillow>=10.0"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.0,<3", "anyio>=4.0"]
+agent = ["mcp>=2.0,<3", "anyio>=4.0", "langgraph>=0.4", "langchain-openai>=0.3.9"]
+dev = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+include = ["urban*"]

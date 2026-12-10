@@ -1,0 +1,96 @@
+"""City specification: what an agent (or a person) asks for, in words a planner would use.
+
+A CitySpec is small and validated, and every field has a description, so an LLM can write one from a
+description such as "a market town on a river, with a medieval core and a planned grid suburb to the
+south". `to_town_spec` turns it into the generator's settings.
+
+Directions are compass directions on the plan, north up.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field, ValidationError, model_validator
+
+from .generate import TownSpec
+from .streets import StreetSettings
+
+Direction = Literal["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
+Character = Literal["old_town", "suburb", "planned_grid"]
+
+BEARING = {"east": 0, "north-east": 45, "north": 90, "north-west": 135, "west": 180, "south-west": 225,
+           "south": 270, "south-east": 315}
+REGULARITY = {"old_town": 0.12, "suburb": 0.5, "planned_grid": 0.92}
+FLOW = {"west-east": 0, "south-west to north-east": 45, "south-north": 90, "south-east to north-west": 135}
+BLOCKS = {"small": (38.0, 70.0), "medium": (45.0, 85.0), "large": (55.0, 100.0)}   # street spacing core, edge (m)
+
+
+class District(BaseModel):
+    direction: Direction = Field(description="Where the district lies, seen from the town centre.")
+    character: Character = Field(description="old_town: short bending streets and small irregular blocks; "
+                                             "suburb: longer streets with some wander; "
+                                             "planned_grid: streets on a grid aligned with the district's main road.")
+
+
+class River(BaseModel):
+    present: bool = Field(True, description="Whether a river crosses the town.")
+    flow: Optional[Literal["west-east", "south-west to north-east", "south-north", "south-east to north-west"]] = Field(
+        None, description="Course of the river across the plan; null lets the generator choose.")
+    width: float = Field(26.0, ge=10.0, le=70.0, description="Width of the water (m).")
+    distance_from_centre: float = Field(0.26, ge=0.15, le=0.45, description="How far the river passes from the "
+                                        "old centre, as a fraction of the town radius.")
+
+
+class CitySpec(BaseModel):
+    name: str = Field("town", max_length=60)
+    radius: float = Field(420.0, ge=200.0, le=900.0, description="Rough radius of the built-up area (m).")
+    main_roads: int = Field(5, ge=3, le=7, description="Roads leading out of town from the centre.")
+    old_town_size: float = Field(0.3, ge=0.1, le=0.6, description="Radius of the old town as a fraction of the town radius.")
+    districts: list[District] = Field(default_factory=list, description="Character of the districts around the old "
+                                      "town by direction; directions not listed are chosen at random.")
+    river: River = Field(default_factory=River)
+    block_size: Literal["small", "medium", "large"] = Field("medium", description="Typical spacing of streets.")
+    parks: float = Field(0.08, ge=0.0, le=0.3, description="Share of built blocks given over to parks.")
+    seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
+
+    @model_validator(mode="after")
+    def _distinct_directions(self):
+        dirs = [d.direction for d in self.districts]
+        dup = {d for d in dirs if dirs.count(d) > 1}
+        if dup:
+            raise ValueError(f"each direction may have only one district; repeated: {sorted(dup)}")
+        return self
+
+
+def validate_city(data: dict) -> tuple[CitySpec | None, list[str]]:
+    try:
+        return CitySpec.model_validate(data), []
+    except ValidationError as e:
+        return None, [f"{'.'.join(str(x) for x in err['loc']) or 'spec'}: {err['msg']}" for err in e.errors()]
+
+
+def to_town_spec(spec: CitySpec) -> TownSpec:
+    core, outer = BLOCKS[spec.block_size]
+    st = StreetSettings(
+        radius=spec.radius,
+        main_roads=(spec.main_roads, spec.main_roads),
+        river=spec.river.present,
+        river_width=spec.river.width,
+        core_radius=spec.old_town_size,
+        block_core=core,
+        block_outer=outer,
+        seed=spec.seed,
+        district_bearings=tuple((math.radians(BEARING[d.direction]), REGULARITY[d.character]) for d in spec.districts),
+        river_angle=math.radians(FLOW[spec.river.flow]) if spec.river.flow else None,
+        river_offset=spec.river.distance_from_centre,
+    )
+    # districts that were not asked for are organic (old town or suburb): a grid appears only where asked
+    st.district_regularity = (REGULARITY["old_town"], REGULARITY["suburb"])
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed)
+
+
+def direction_of(bearing_rad: float) -> str:
+    deg = math.degrees(bearing_rad) % 360
+    return min(BEARING, key=lambda k: min(abs(deg - BEARING[k]), 360 - abs(deg - BEARING[k])))
