@@ -150,7 +150,4 @@ def compare_to_spec(spec: CitySpec, m: dict) -> list[str]:
         notes.append(f"{m['main_roads']} main roads instead of {spec.main_roads}.")
     if spec.parks > 0 and m["parks"] == 0:
         notes.append("No park was placed; there may be no suitable mid-sized block away from the main roads.")
-    if spec.shopping != "none" and m.get("malls", 0) == 0:
-        notes.append("Shopping was asked for but no mall was placed; it needs large blocks (over 3,500 m^2) on the "
-                     "main roads outside the old town, so try a larger radius or block_size 'large'.")
     return notes

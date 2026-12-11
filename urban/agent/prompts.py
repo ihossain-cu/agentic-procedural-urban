@@ -22,10 +22,6 @@ How description words map to the specification:
   matters, not the direction of flow); a river "to the south of the centre" means a west-east course
 - "crossroads", "where five roads meet" -> main_roads; "compact" -> smaller old_town_size and block_size
   "small"; "spacious", "green" -> block_size "large" and more parks
-- "shopping", "malls", "retail park", "strip mall", "shopping plaza" -> shopping "some" ("many" for a retail
-  or commuter town); otherwise leave shopping "none"
-- "porches", "front gardens and garages", "townhouses", "brownstones", "detailed houses" -> building_style
-  "typed"; otherwise leave building_style "classic"
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""
 
