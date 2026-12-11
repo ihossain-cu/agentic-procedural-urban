@@ -4,6 +4,12 @@
     rowhouse     narrow terraced house, 2-4 storeys, built to the street line
     commercial   shops below, flats or offices above, 3-6 storeys, built to the street line
     civic        a larger composite building (L, T, U, setback) on a big central lot
+    mall         a strip mall or shopping plaza, set back behind a parking forecourt (retail land use)
+
+style "classic" (the default) makes houses and rowhouses as plain single blocks, exactly as before.
+style "typed" makes them with the buildings project's building-type samplers instead: houses with
+porches, steps, bay windows and garage or side wings, and townhouse rows of 3-5 units with party walls
+and stoops, so one design fills a whole stretch of terrace.
 
 Designs come in a range of sizes; a lot takes the largest design that fits it, so identical designs
 recur across the town and share meshes.
@@ -14,8 +20,26 @@ from __future__ import annotations
 import random
 
 from pba.spec import LAYOUTS, PALETTES, BuildingSpec, _rand_details, sample_spec, validate_spec
+from pba.typologies import sample_typology
 
-KINDS = ("house", "rowhouse", "commercial", "civic")
+KINDS = ("house", "rowhouse", "commercial", "civic", "mall")
+STYLES = ("classic", "typed")
+MAX_WIDTH = {"house": 16.0, "rowhouse": 30.0, "mall": 90.0}   # typed designs wider than this never fit their lots
+
+
+def _span(s: BuildingSpec) -> float:
+    xs = [v for m in s.masses for v in (m.x - m.width / 2, m.x + m.width / 2)]
+    return max(xs) - min(xs)
+
+
+def typed_design(rng: random.Random, kind: str) -> BuildingSpec:
+    """A house, townhouse row or mall from the buildings project's samplers, narrow enough for its lots."""
+    for _ in range(200):
+        t = {"house": "house", "rowhouse": "townhouse_row"}.get(kind) or rng.choice(["strip_mall", "strip_mall", "plaza_mall"])
+        s = sample_typology(rng, t)
+        if _span(s) <= MAX_WIDTH[kind] and (kind != "rowhouse" or s.details[0].units <= 5):
+            return s
+    raise RuntimeError(f"could not make a typed {kind} design")
 
 
 def _roof(rng, w, d, kind):
@@ -34,7 +58,19 @@ SIZES = {  # width (along the street), depth, storeys
 }
 
 
-def design(rng: random.Random, kind: str) -> BuildingSpec:
+def design(rng: random.Random, kind: str, style: str = "classic") -> BuildingSpec:
+    if kind == "mall" or (style == "typed" and kind == "house"):
+        return typed_design(rng, kind)
+    if style == "typed" and kind == "rowhouse":
+        if rng.random() < 0.5:
+            return typed_design(rng, kind)
+        # a single narrow terraced house to fill the gaps between rows: party walls, a stoop
+        s = design(rng, kind)
+        d = s.details[0]
+        extra = {"party_walls": True, "front_steps": rng.choice([0, 2, 3]) if d.has_door else 0}
+        out, _ = validate_spec({**s.model_dump(), "building_type": "townhouse",
+                                "details": [{**d.model_dump(), **extra}]})
+        return out or s
     if kind == "civic":
         for _ in range(50):
             s = sample_spec(rng, rng.choice([k for k in LAYOUTS if k != "podium_tower"]))
@@ -59,6 +95,8 @@ def design(rng: random.Random, kind: str) -> BuildingSpec:
     raise RuntimeError(f"could not make a {kind} design")
 
 
-def catalog(rng: random.Random, counts: dict[str, int]) -> dict[str, BuildingSpec]:
+def catalog(rng: random.Random, counts: dict[str, int], style: str = "classic") -> dict[str, BuildingSpec]:
     """{"house_00": spec, ...} with `counts[kind]` designs of each kind."""
-    return {f"{kind}_{k:02d}": design(rng, kind) for kind, n in counts.items() for k in range(n)}
+    if style not in STYLES:
+        raise ValueError(f"unknown building style {style!r}: use one of {STYLES}")
+    return {f"{kind}_{k:02d}": design(rng, kind, style) for kind, n in counts.items() for k in range(n)}

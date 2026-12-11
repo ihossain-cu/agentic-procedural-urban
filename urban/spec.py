@@ -19,6 +19,7 @@ from .streets import StreetSettings
 
 Direction = Literal["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
 Character = Literal["old_town", "suburb", "planned_grid"]
+SHOPPING = {"none": 0.0, "some": 0.04, "many": 0.08}      # share of built blocks given to retail
 
 BEARING = {"east": 0, "north-east": 45, "north": 90, "north-west": 135, "west": 180, "south-west": 225,
            "south": 270, "south-east": 315}
@@ -53,6 +54,12 @@ class CitySpec(BaseModel):
     river: River = Field(default_factory=River)
     block_size: Literal["small", "medium", "large"] = Field("medium", description="Typical spacing of streets.")
     parks: float = Field(0.08, ge=0.0, le=0.3, description="Share of built blocks given over to parks.")
+    shopping: Literal["none", "some", "many"] = Field(
+        "none", description="Strip malls and shopping plazas with parking forecourts on large blocks along the main "
+                            "roads, outside the old town: none, some (about 4% of built blocks) or many (about 8%).")
+    building_style: Literal["classic", "typed"] = Field(
+        "classic", description="classic: plain block houses and terraces. typed: houses with porches, bay windows "
+                               "and garages, and townhouse rows with stoops and party walls.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -88,7 +95,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     )
     # districts that were not asked for are organic (old town or suburb): a grid appears only where asked
     st.district_regularity = (REGULARITY["old_town"], REGULARITY["suburb"])
-    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed)
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, building_style=spec.building_style,
+                    retail_share=SHOPPING[spec.shopping])
 
 
 def direction_of(bearing_rad: float) -> str:
