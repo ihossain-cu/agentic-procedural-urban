@@ -59,6 +59,8 @@ class TerrainSettings:
     relief: float = RELIEF["moderate"]
     high_ground: float | None = None
     coast: float | None = None
+    woodland: float = 0.0             # share of the countryside under woods (0: none, as before)
+    habitat: bool = True              # species chosen by moisture and slope; False: the plain mixes
     slope_aware: bool = True
     max_main_grade: float = 0.07
     max_grade: float = 0.10

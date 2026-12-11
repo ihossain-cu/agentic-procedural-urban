@@ -30,6 +30,8 @@ How description words map to the specification:
   "harbour", "port", "seaside", "fishing town", "on the coast", "on the bay" -> kind coastal with coast the
   direction of the sea ("on the south coast" -> coast south); a river in a coastal town runs to the sea, so
   leave river.flow null or pick a course towards the coast;
+  "wooded", "forested", "in the woods" -> woodland wooded; "a few woods", "copses" -> woodland some;
+  otherwise woodland none;
   "gently sloping", "low hills" -> relief gentle; "steep", "mountain", "rugged" -> relief steep; else moderate
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""

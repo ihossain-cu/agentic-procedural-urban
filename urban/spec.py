@@ -25,6 +25,7 @@ BEARING = {"east": 0, "north-east": 45, "north": 90, "north-west": 135, "west": 
            "south": 270, "south-east": 315}
 REGULARITY = {"old_town": 0.12, "suburb": 0.5, "planned_grid": 0.92}
 FLOW = {"west-east": 0, "south-west to north-east": 45, "south-north": 90, "south-east to north-west": 135}
+WOODLAND = {"none": 0.0, "some": 0.2, "wooded": 0.45}     # share of the countryside under woods
 BLOCKS = {"small": (38.0, 70.0), "medium": (45.0, 85.0), "large": (55.0, 100.0)}   # street spacing core, edge (m)
 
 
@@ -58,6 +59,9 @@ class Terrain(BaseModel):
                           "the old centre.")
     coast: Optional[Direction] = Field(
         None, description="coastal only (and required there): the direction of the sea, seen from the town centre.")
+    woodland: Literal["none", "some", "wooded"] = Field(
+        "none", description="Woods in the countryside around the town: none, some (about a fifth of it) or wooded "
+                            "(nearly half). Adds many trees: use only when the description mentions woods or forest.")
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -139,7 +143,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     terrain = None if t.kind == "flat" else TerrainSettings(
         kind=t.kind, relief=RELIEF[t.relief],
         high_ground=math.radians(BEARING[t.high_ground]) if t.high_ground else None,
-        coast=math.radians(BEARING[t.coast]) if t.coast else None)
+        coast=math.radians(BEARING[t.coast]) if t.coast else None,
+        woodland=WOODLAND[t.woodland])
     return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain)
 
 
