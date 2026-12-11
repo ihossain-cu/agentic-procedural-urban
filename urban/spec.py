@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from .generate import TownSpec
 from .streets import StreetSettings
 from .terrain import RELIEF, TerrainSettings
+from .waterfront import WaterfrontSettings
 
 Direction = Literal["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
 Character = Literal["old_town", "suburb", "planned_grid"]
@@ -87,6 +88,14 @@ class Materials(BaseModel):
         "lived_in", description="How worn surfaces look: grime at the base of walls, streaks, faded colour.")
 
 
+class Waterfront(BaseModel):
+    kind: Literal["none", "promenade", "quay", "harbour"] = Field(
+        "none", description="How a coastal town meets the sea. none: the town stops short of the shore; "
+                            "promenade: a seafront road along the shore with a walk, a low sea wall and a beach; "
+                            "quay: a harbour road along the shore with a paved quay and a stone quay wall into "
+                            "deep water; harbour: a quay, for now the same as quay. Only for terrain.kind coastal.")
+
+
 class CitySpec(BaseModel):
     name: str = Field("town", max_length=60)
     radius: float = Field(420.0, ge=200.0, le=900.0, description="Rough radius of the built-up area (m).")
@@ -101,6 +110,8 @@ class CitySpec(BaseModel):
                              "description mentions hills, a hill town or a valley.")
     materials: Materials = Field(default_factory=Materials, description="Surface materials; flat unless the "
                                  "description says what the town is built of or asks for textures.")
+    waterfront: Waterfront = Field(default_factory=Waterfront, description="The shore of a coastal town; none "
+                                   "unless the description mentions a harbour, port, quay, seafront or promenade.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -115,6 +126,9 @@ class CitySpec(BaseModel):
             if self.river.flow not in ok:
                 raise ValueError(f"the river must run towards the sea ({t.coast}), not along the coast; "
                                  f"choose river.flow from {ok} or null")
+        if self.waterfront.kind != "none" and t.kind != "coastal":
+            raise ValueError(f"waterfront.kind {self.waterfront.kind} needs a coast; set terrain.kind to coastal "
+                             f"(with terrain.coast) or set waterfront.kind to none (terrain.kind is {t.kind})")
         if self.terrain.kind == "valley" and not self.river.present:
             raise ValueError("terrain.kind valley needs a river along the valley floor; set river.present true, "
                              "or choose terrain.kind rolling")
@@ -159,7 +173,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
         coast=math.radians(BEARING[t.coast]) if t.coast else None,
         woodland=WOODLAND[t.woodland])
     mats = None if spec.materials.style == "flat" else spec.materials.model_dump()
-    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats)
+    wf = None if spec.waterfront.kind == "none" else WaterfrontSettings(kind=spec.waterfront.kind)
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats, waterfront=wf)
 
 
 def direction_of(bearing_rad: float) -> str:

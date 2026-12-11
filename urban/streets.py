@@ -242,6 +242,7 @@ class StreetPlan:
     settings: StreetSettings
     stats: dict = field(default_factory=dict)
     terrain: tuple | None = None            # (Heightfield, River, distance to river) the streets grew on
+    waterfront: object = None               # urban.waterfront.Waterfront: the harbour street and quay lines
 
     def regularity_at(self, p: Point) -> float:
         return regularity_at(self, p)
@@ -259,11 +260,13 @@ def _boundary(rng: random.Random, centre: Point, R: float, n: int = 48) -> Polyg
 
 
 def _wander(rng: random.Random, start: Point, ang: float, step: float, stop, turn_sd: float, max_steps: int = 200,
-            river: list[Point] | None = None, clear: float = 30.0, hf=None, max_grade: float = 0.07, blocked=None):
+            river: list[Point] | None = None, clear: float = 30.0, hf=None, max_grade: float = 0.07, blocked=None,
+            end_at=None):
     """A road that keeps its general direction but bends: a smoothed random walk of the heading.
     Near a river it either crosses it squarely (a bridge) or keeps away from the bank; it never runs
     along the water. On terrain (hf) it bends up to about 60 degrees off its direction to stay under
-    max_grade, as roads climb a hillside; it ends where `blocked` (the sea) begins."""
+    max_grade, as roads climb a hillside; it ends where `blocked` (the sea) begins, on the harbour street
+    when end_at(p, q) finds where the last step crosses it."""
     pts, p, h, drift = [start], start, ang, 0.0
     for _ in range(max_steps):
         drift = 0.7 * drift + rng.gauss(0, turn_sd)
@@ -290,6 +293,10 @@ def _wander(rng: random.Random, start: Point, ang: float, step: float, stop, tur
                     ang, drift = h, 0.0              # the road's direction after the bridge (or the bank)
         p = (p[0] + step * math.cos(h), p[1] + step * math.sin(h))
         if blocked is not None and blocked(p):
+            if end_at is not None:
+                x = end_at(pts[-1], p)
+                if x is not None and dist(x, pts[-1]) > 1.0:
+                    pts.append(x)
             break
         pts.append(p)
         if stop(p):
@@ -410,10 +417,13 @@ def _spacing(plan: StreetPlan, p: Point) -> float:
     return base_spacing(plan, p) * character_scale(regularity_at(plan, p))
 
 
-def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_seed: int = 0) -> StreetPlan:
+def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_seed: int = 0,
+                 waterfront=None) -> StreetPlan:
     """Grow the town's streets. With terrain (urban.terrain.TerrainSettings) the ground is made first, from
     the same centre, edge and river, and streets steer to keep their grades low; coastal towns stop at the
-    shore. Without it nothing differs from a flat town."""
+    shore. Without it nothing differs from a flat town. With a waterfront (urban.waterfront.
+    WaterfrontSettings, coastal towns only) a harbour street runs along the shore first: main roads end on
+    it, side streets run down to it, and nothing is built on its sea side."""
     st = settings or StreetSettings()
     rng = random.Random(st.seed)
     R = st.radius
@@ -433,6 +443,17 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
         aware = terrain.slope_aware
         if terrain.kind == "coastal":
             sea = lambda p: hf(*p) < SHORE
+    wf = None
+    if waterfront is not None:
+        if terrain is None or terrain.kind != "coastal":
+            raise ValueError("a waterfront needs a coastal town (terrain kind coastal)")
+        from .waterfront import STREET_KIND, plan_waterfront
+        wf = plan_waterfront(waterfront, hf, tset[2], st.river_width / 2, boundary, terrain.coast, R)
+    if wf is not None:
+        g.add_polyline(wf.street, STREET_KIND)
+        on_land = sea
+        sea = lambda p: on_land(p) or wf.seaward(p)
+        road_stop = lambda p: on_land(p) or wf.road_blocked(p)
 
     def outside(p):
         return not point_in_polygon(p[0], p[1], boundary) or (sea is not None and sea(p))
@@ -453,11 +474,19 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
     for a in angles:
         pts = _wander(rng, centre, a, 40.0, lambda p: dist(p, centre) > 1.15 * R and outside(p), turn_sd=0.06,
                       river=river, clear=st.river_width / 2 + 15, hf=hf if aware else None,
-                      max_grade=terrain.max_main_grade if aware else 0.07, blocked=sea)
+                      max_grade=terrain.max_main_grade if aware else 0.07, blocked=sea if wf is None else road_stop,
+                      end_at=wf.road_end if wf is not None else None)
         if len(pts) < 2:
             continue
         g.add_polyline(pts, "main")
         mains.append(pts)
+
+    banks = []
+    if wf is not None and river:                  # streets along the river mouth, harbour street to main road
+        from .waterfront import river_bank_streets
+        banks = river_bank_streets(wf, river, st.river_width / 2, g, boundary, R)
+        for pts in banks:
+            g.add_polyline(pts, "local")
 
     # districts: the sectors between consecutive main roads, each with its own regularity and grid direction
     sectors = []
@@ -490,7 +519,7 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
         sec = min(free, key=lambda s_: angle_diff(bearing, mid(s_)) - 0.6 * span(s_) * room(s_))
         sec["regularity"] = reg
         taken.add(id(sec))
-    plan = StreetPlan(g, centre, boundary, river, river_poly, sectors, st, terrain=tset)
+    plan = StreetPlan(g, centre, boundary, river, river_poly, sectors, st, terrain=tset, waterfront=wf)
 
     # planned districts are laid out at once: a grid of streets across the district, aligned with its road
     # (on a slope, with the contours instead: the closely spaced streets run level, the others climb)
@@ -512,7 +541,7 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
         counter += 1
         heapq.heappush(queue, (dist(g.nodes[node], centre) + rng.uniform(0, 30), counter, node, ang, depth))
 
-    for pts in mains:
+    for pts in mains + ([wf.street] if wf is not None else []) + banks:   # and from the waterfront streets
         chain = [g.snap_node(p) for p in pts]
         since = {1: 0.0, -1: 0.0}                      # distance along the road since the last side street
         for k, n in enumerate(chain):
@@ -560,8 +589,12 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
                 else:
                     continue
 
+        seaward = False
         if outside(q) or crosses_river(p, q):
-            continue
+            # towards the sea: it may still end on the harbour street, in a T-junction
+            if wf is None or crosses_river(p, q) or wf.street_hit(p, q) is None:
+                continue
+            seaward = True
         if g.min_angle_at(node, ang) < math.radians(35):
             continue
         ignore = {node} | g.adj[node]
@@ -586,6 +619,8 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
             mid = ((p[0] + end[0]) / 2, (p[1] + end[1]) / 2)
             if connects is None and g.clearance(mid, 0.45 * sp, ignore) < 0.45 * sp:
                 continue
+        if seaward and connects != "street":
+            continue
         if connects and crosses_river(p, end):
             continue
         if connects and too_steep(p, end):
@@ -613,6 +648,10 @@ def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_s
                   "edges": g.edge_count(), "junctions": sum(1 for n in list(g.adj) if g.degree(n) >= 3),
                   "length_km": round(g.length() / 1000, 2), "main_km": round(g.length("main") / 1000, 2),
                   "sector_regularity": [round(s["regularity"], 2) for s in sectors]}
+    if wf is not None:
+        from .waterfront import trim_to_town
+        trim_to_town(wf, g)
+        plan.stats["harbour_street_km"] = round(sum(dist(a, b) for a, b in zip(wf.street, wf.street[1:])) / 1000, 2)
     return plan
 
 

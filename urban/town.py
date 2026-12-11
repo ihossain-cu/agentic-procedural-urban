@@ -237,6 +237,9 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
         d.rectangle([0, 0, size, size], fill=COUNTRY)
         if any((m.get("source") or {}).get("kind") == "sea" for m in town.terrain):
             img.paste(WATER, mask=_below_sea(hf, (x0, x1, y0, y1), size))
+        sand = _role_mask(town, hf, "sand", (x0, x1, y0, y1), size)    # a promenade's beach
+        if sand is not None:
+            img.paste(SAND, mask=sand)
     for poly in sorted(town.ground, key=lambda p: p["z"]):
         d.polygon([px(p[0], p[1]) for p in poly["points"]], fill=poly["color"])
     if hf is not None:                               # hillshade and 5 m contours over the ground
@@ -265,6 +268,30 @@ COUNTRY = "#9fb57f"
 
 
 WATER = "#6f9fc4"
+
+
+SAND = "#d8c99a"
+
+
+def _role_mask(town: Town, hf, role: str, extent, size: int):
+    """Mask of the plan where the ground grid's quads have the given material role (above the sea), or
+    None when the grid has no such role."""
+    import numpy as np
+    from PIL import Image
+
+    grid = next((m for m in town.terrain if (m.get("source") or {}).get("kind") == "terrain"), None)
+    roles = [r["role"] for r in grid["materials"]] if grid else []
+    if role not in roles:
+        return None
+    ny, nx = hf.shape
+    fm = np.array(grid["face_materials"]).reshape(ny - 1, nx - 1) == roles.index(role)
+    x0, x1, y0, y1 = extent
+    span = max(x1 - x0, y1 - y0)
+    s = np.arange(size) + 0.5
+    X, Y = np.meshgrid(x0 + s / size * span, y0 + (size - s) / size * span)
+    i = np.clip(((X - hf.x0) / hf.cell).astype(int), 0, nx - 2)
+    j = np.clip(((Y - hf.y0) / hf.cell).astype(int), 0, ny - 2)
+    return Image.fromarray((fm[j, i] & (hf.sample(X, Y) >= 0.0)) * np.uint8(255))
 
 
 def _below_sea(hf, extent, size: int):
