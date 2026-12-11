@@ -257,7 +257,7 @@ Limitations, stated plainly:
 
 - **Tall walls.** Most walls are low (90th percentile 3–7 m), but a few reach 20 m. They appear where a lot on high ground borders a road dropping to a bridge, or where back-to-back lots face streets at different heights. Stepped terraces would break these up.
 - **The shore is left empty.** Coastal towns stop at the town edge, often 30–100 m short of the shore. There is no waterfront street, quay or harbour yet.
-- **The notes judge the coarse shape only.** They check whether the centre is high, where the hill top and sea lie, whether there is a valley and how much relief there is. They don't judge whether the town *looks* like a hill town from the street, and the critic's terrain strategies have only been run with a scripted LLM (no agent benchmark run yet, see below).
+- **The notes judge the coarse shape only.** They check whether the centre is high, where the hill top and sea lie, whether there is a valley and how much relief there is. They don't judge whether the town *looks* like a hill town from the street, and the critic's terrain strategies are barely exercised: on the six terrain descriptions the planner alone already met the intent (see the benchmark below).
 - **Plants have no seasons, age or new species yet.** The habitat only re-weights existing species. With woodland on, the aerial camera frames the woods as well, so the town looks smaller in the frame.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
@@ -334,7 +334,17 @@ Configurations: `full` (planner and critic, up to three revisions) and `planner_
 | t05 | a harbour town on the south coast, where a river meets the sea | coastal, coast south, river |
 | t06 | a seaside town looking east over the sea, with no river | coastal, coast east, no river |
 
-The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°) and woodland where stated. Intent is judged on the town by the terrain notes above. **Oracle: the reference specifications meet the intent in 30 of 30 towns (5 seeds, 36 s).** The town oracle is still 75 of 100. The agents haven't been run on these six yet: that needs an API key, which this environment doesn't have.
+The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°) and woodland where stated. Intent is judged on the town by the terrain notes above. **Oracle: the reference specifications meet the intent in 30 of 30 towns (5 seeds, 36 s).** The town oracle is still 75 of 100.
+
+Agent results (gpt-5.6-luna, one run, run by the project owner):
+
+| Configuration | Planner score | Final score | Intent met | Critic rounds | Time per town |
+|---|---|---|---|---|---|
+| planner only | 1.00 | 1.00 | 100% (6/6) | – | 4 s |
+| planner + critic | 1.00 | 1.00 | 100% (6/6) | 0.2 | 8 s |
+| oracle (reference specification, no LLM) | 1.00 | 1.00 | 100% (of 30 towns) | – | – |
+
+The planner read every terrain point correctly: kind, relief, hill-top and coast direction, and woodland. Every town measured as intended without the critic. The critic revised only once, on t01, and that town still met the intent. **These six descriptions are easy: they don't yet test the critic.** The reference specifications already meet the intent in every town, so no town needs fixing. Harder cases would combine terrain with districts, for example a grid suburb on the far side of a hill, where slopes can squeeze a district.
 
 ### Results (gpt-5.6-luna, 20 descriptions)
 
@@ -447,6 +457,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. Next: run the agents on the terrain descriptions; waterfront streets and quays.
+- **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts; waterfront streets and quays.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.
