@@ -70,3 +70,28 @@ def test_scripted_benchmark_run(tmp_path):
 def test_oracle_runs():
     res = oracle(CASES[:2], seeds=range(1), plants=FAKE_PLANTS)
     assert set(res) == {"c01", "c02"} and all(len(v) == 1 for v in res.values())
+
+
+def test_terrain_cases_are_a_separate_group():
+    from urban.benchmark import GROUPS, TERRAIN_CASES, intended_spec
+    assert len(TERRAIN_CASES) == 6 and len(GROUPS["all"]) == 26
+    for case in TERRAIN_CASES:
+        spec = ideal(case)
+        assert all(spec_checks(spec, case["intent"]).values()), case["id"]
+        assert spec["terrain"]["kind"] == case["intent"]["terrain"]["kind"]
+    harbour = next(c for c in TERRAIN_CASES if c["id"] == "t05")
+    wrong = ideal(harbour)
+    wrong["terrain"] = {"kind": "rolling", "relief": "moderate", "high_ground": None, "coast": None, "woodland": "none"}
+    wrong["river"]["flow"] = "south-north"
+    checks = spec_checks(wrong, harbour["intent"])
+    assert checks["terrain kind"] is False and checks["coast"] is False
+    judged = intended_spec(wrong, harbour["intent"])       # judged against the south coast, keeping a river to the sea
+    assert judged.terrain.kind == "coastal" and judged.terrain.coast == "south" and judged.river.flow == "south-north"
+    wrong["river"]["flow"] = "west-east"                     # runs along the coast: cleared, the generator picks
+    assert intended_spec(wrong, harbour["intent"]).river.flow is None
+
+
+def test_terrain_oracle_runs():
+    from urban.benchmark import TERRAIN_CASES
+    res = oracle([c for c in TERRAIN_CASES if c["id"] in ("t02", "t06")], seeds=range(1), plants=FAKE_PLANTS)
+    assert res == {"t02": [True], "t06": [True]}

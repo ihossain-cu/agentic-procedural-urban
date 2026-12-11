@@ -417,3 +417,65 @@ def test_woodland_is_outside_the_town_and_leaves_the_town_alone():
 def test_city_spec_woodland():
     assert to_town_spec(CitySpec(terrain=Terrain(kind="rolling", woodland="some"))).terrain.woodland == 0.2
     assert CitySpec().terrain.woodland == "none"
+
+
+# --- measurements and notes for the critic (step 4) ---
+
+from urban.measure import measure_town, terrain_notes  # noqa: E402
+
+CALIBRATION = [{"kind": "rolling"}, {"kind": "hill_town"}, {"kind": "hill_town", "high_ground": "north"},
+               {"kind": "valley", "relief": "gentle"}, {"kind": "coastal", "coast": "south"},
+               {"kind": "rolling", "relief": "steep"}]
+
+
+@pytest.fixture(scope="module")
+def held_out():
+    """Towns from seeds the note thresholds were not set on (they were set on seeds 0-11)."""
+    out = []
+    for seed in (12, 13, 14):
+        for t in CALIBRATION:
+            spec = CitySpec(seed=seed, terrain=Terrain(**t))
+            town, parts = make_generated_town(to_town_spec(spec), plants=FAKE_PLANTS)
+            out.append((t, measure_town(town, parts)["terrain"]))
+    return out
+
+
+def test_terrain_measurements_are_none_on_flat_ground():
+    town, parts = make_generated_town(to_town_spec(CitySpec(seed=1)), plants=FAKE_PLANTS)
+    m = measure_town(town, parts)
+    assert m["terrain"] is None and terrain_notes(CitySpec(seed=1), m["terrain"]) == []
+    assert terrain_notes(CitySpec(seed=1, terrain=Terrain(kind="rolling")), None)[0].startswith("The ground is flat")
+
+
+def test_towns_made_as_asked_get_no_terrain_notes(held_out):
+    for t, m in held_out:
+        assert terrain_notes(CitySpec(terrain=Terrain(**t)), m) == [], (t, m)
+
+
+def test_terrain_notes_catch_the_wrong_ground(held_out):
+    def made(**t):
+        return [m for spec, m in held_out if spec == t]
+
+    def caught(asked, towns, words):
+        notes = [terrain_notes(CitySpec(terrain=Terrain(**asked)), m) for m in towns]
+        assert all(any(words in n for n in ns) for ns in notes), (asked, notes)
+
+    caught({"kind": "hill_town", "high_ground": "south"}, made(kind="hill_town", high_ground="north"), "high ground lies")
+    caught({"kind": "coastal", "coast": "east"}, made(kind="coastal", coast="south"), "The sea lies")
+    caught({"kind": "coastal", "coast": "south"}, made(kind="rolling"), "sea barely reaches")
+    caught({"kind": "valley", "relief": "gentle"}, made(kind="hill_town"), "does not read as a valley")
+    caught({"kind": "hill_town"}, made(kind="valley", relief="gentle"), "does not stand on the hill")
+    caught({"kind": "rolling", "relief": "gentle"}, made(kind="rolling", relief="steep"), "reads as steep")
+    caught({"kind": "rolling", "relief": "steep"}, made(kind="rolling"), "reads as moderate")
+
+
+def test_terrain_measurements_follow_the_request(held_out):
+    for t, m in held_out:
+        if t.get("high_ground") == "north":
+            assert m["high_ground"] in ("north", "north-west", "north-east")
+        if t["kind"] == "coastal":
+            assert m["sea"] == "south" and m["sea_share"] > 0.15
+        else:
+            assert m["sea_share"] == 0 and "sea" not in m
+        if t["kind"] == "valley":
+            assert m["valley_rise_m"] > 0.5 * m["relief_m"]

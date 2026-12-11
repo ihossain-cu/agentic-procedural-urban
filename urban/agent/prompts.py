@@ -38,7 +38,7 @@ different direction. Keep the default for anything the description does not ment
 
 CRITIC = """You are reviewing a generated town against the description it was made from. You see the plan
 view (north up; grey streets, beige paving in the centre, green gardens and parks, blue river, striped grey
-parking forecourts in front of malls), the current
+parking forecourts in front of malls; on hilly ground, shading and 5 m contour lines, and the sea in blue), the current
 specification, measurements per district, and NOTES that list measured differences from the specification.
 
 Decide whether the town now fits the description. If it does not, return a revised specification.
@@ -47,9 +47,13 @@ Revision strategies, in order of preference:
   the river (distance_from_centre, flow) or the district's direction a little, or change main_roads
 - a district with too few streets to judge: increase radius or use smaller blocks
 - something the description asks for that the specification lacks (a park, a river, a district): add it
-- terrain that does not read as asked: raise or lower terrain.relief, or move terrain.high_ground; a hill town
-  whose centre is not high may have its hill top too far from the centre (set high_ground to null); streets
-  that come out too steep or too few on a hillside: lower terrain.relief
+- terrain that does not read as asked (measurements.terrain gives the relief, how high the centre stands,
+  the direction of the high ground and of the sea, and how far a valley's sides rise above the river): raise
+  or lower terrain.relief, or move terrain.high_ground; a hill town whose centre is not high may have its hill
+  top too far from the centre (set high_ground to null); a valley that does not read as one: raise
+  terrain.relief or bring the river closer to the centre (river.distance_from_centre); the sea in the wrong
+  place: correct terrain.coast; streets that come out too steep or too few on a hillside: lower
+  terrain.relief
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not
 declare a match while notes remain unless you explain why the description is still met."""
