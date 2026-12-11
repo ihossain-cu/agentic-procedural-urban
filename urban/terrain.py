@@ -29,8 +29,8 @@ import numpy as np
 from .geom2d import Point, Polygon, dist, point_in_polygon, signed_area
 
 RELIEF = {"gentle": 8.0, "moderate": 20.0, "steep": 45.0}    # height range across the town (m)
-KINDS = ("rolling", "hill_town", "valley")
-COLORS = {"country": "#9fb57f", "bank": "#8fae6a", "wall": "#9a9184"}
+KINDS = ("rolling", "hill_town", "valley", "coastal")
+COLORS = {"country": "#9fb57f", "bank": "#8fae6a", "wall": "#9a9184", "water": "#6f9fc4"}
 
 WALL_MIN = 0.3          # smallest height step that gets a retaining wall (m)
 BLOCK_FLAT = 1.2        # a block whose lot terraces differ by less than this becomes one terrace (m)
@@ -38,16 +38,31 @@ SINK = 0.15             # the ground sits this far under the town surfaces (m)
 BLEND = 15.0            # distance over which cut and fill blend back to natural ground (m)
 FLOODPLAIN = 1.2        # river banks stand this far above the water (m)
 CHANNEL = 1.5           # depth of the river channel under the water surface (m)
+SEA = 0.0               # sea level (m)
+SHORE = 1.0             # streets keep to land at least this high above the sea (m)
+COUNTRY_PAD = 300.0     # the ground extends this far beyond the town edge (m)
+
+
+def country_extent(boundary) -> tuple[float, float, float, float]:
+    xs, ys = zip(*boundary)
+    return (min(xs) - COUNTRY_PAD, max(xs) + COUNTRY_PAD, min(ys) - COUNTRY_PAD, max(ys) + COUNTRY_PAD)
 
 
 @dataclass
 class TerrainSettings:
-    """Numbers behind CitySpec.terrain. kind: rolling, hill_town or valley; relief: height range across
-    the town before the river valley is carved (m); high_ground: bearing (radians) of a hill town's top
-    from the centre, or None for a hill on the old centre."""
+    """Numbers behind CitySpec.terrain. kind: rolling, hill_town, valley or coastal; relief: height range
+    across the town before the river valley is carved (m); high_ground: bearing (radians) of a hill town's
+    top from the centre, or None for a hill on the old centre; coast: bearing (radians) of the sea from the
+    centre (coastal only). Streets steer to keep under max_main_grade (main roads) and max_grade (side
+    streets) and are refused above hard_grade; slope_aware False grows them as on flat ground."""
     kind: str = "rolling"
     relief: float = RELIEF["moderate"]
     high_ground: float | None = None
+    coast: float | None = None
+    slope_aware: bool = True
+    max_main_grade: float = 0.07
+    max_grade: float = 0.10
+    hard_grade: float = 0.16
     cell: float = 6.0
     octaves: int = 4
     erosion_passes: int = 40
@@ -84,6 +99,18 @@ class Heightfield:
     def __call__(self, x: float, y: float) -> float:
         return float(self.sample(x, y))
 
+    def grade(self, p, q) -> float:
+        """Rise over run between two points."""
+        d = math.hypot(q[0] - p[0], q[1] - p[1])
+        return abs(self(*q) - self(*p)) / d if d > 1e-9 else 0.0
+
+    def downhill(self, p) -> float:
+        """Bearing (radians) of steepest descent at p."""
+        e = self.cell
+        gx = (self(p[0] + e, p[1]) - self(p[0] - e, p[1])) / (2 * e)
+        gy = (self(p[0], p[1] + e) - self(p[0], p[1] - e)) / (2 * e)
+        return math.atan2(-gy, -gx)
+
     def slope_deg(self) -> np.ndarray:
         gy, gx = np.gradient(self.h, self.cell)
         return np.degrees(np.arctan(np.hypot(gx, gy)))
@@ -108,6 +135,15 @@ class Heightfield:
             "radius": max(abs(x0), abs(x1), abs(y0), abs(y1)),
             "source": {"generator": "urban", "kind": "terrain"},
         }
+
+
+def sea_mesh(extent) -> dict:
+    """A flat sea surface over the whole extent at sea level; the land covers it where it is higher."""
+    x0, x1, y0, y1 = extent
+    return {"verts": [[x0, y0, SEA], [x1, y0, SEA], [x1, y1, SEA], [x0, y1, SEA]], "faces": [[0, 1, 2, 3]],
+            "face_materials": [0], "materials": [{"role": "water", "color": COLORS["water"]}],
+            "bbox": [x0, x1, y0, y1, SEA, SEA], "radius": max(abs(x0), abs(x1), abs(y0), abs(y1)),
+            "source": {"generator": "urban", "kind": "sea"}}
 
 
 def fbm(shape: tuple[int, int], cell: float, wavelength: float, octaves: int, rng: np.random.Generator,
@@ -210,14 +246,23 @@ def natural_terrain(plan, ts: TerrainSettings, extent: tuple[float, float, float
         top = (cx, cy) if ts.high_ground is None else (cx + 0.5 * R * math.cos(ts.high_ground),
                                                      cy + 0.5 * R * math.sin(ts.high_ground))
         shape = np.exp(-((X - top[0]) ** 2 + (Y - top[1]) ** 2) / (2 * (0.55 * R) ** 2)) + 0.12 * noise
-    else:  # valley: land rises from the river to ridges beyond the town edge
+    elif ts.kind == "valley":  # land rises from the river to ridges beyond the town edge
         if d_river is None:
             raise ValueError("a valley needs a river")
         shape = smoothstep(d_river / (0.9 * R)) + 0.12 * noise
+    else:  # coastal: land rises inland from a shore about 0.45 R from the centre towards the sea
+        if ts.coast is None:
+            raise ValueError("a coastal town needs a coast bearing")
+        along = (X - cx) * math.cos(ts.coast) + (Y - cy) * math.sin(ts.coast)
+        land = (0.45 * R + 0.05 * R * noise - along) / R          # > 0 inland, < 0 at sea
+        rise = np.clip(land, 0.0, 1.5) ** 0.8 + 0.08 * noise * smoothstep(land / 0.1)
+        h = np.where(land > 0, ts.relief * rise / 1.1 + SHORE * 0.5, SEA - 6.0 * smoothstep(-land / 0.05) - 0.5)
+        shape = None
 
-    inside = _rasterise([plan.boundary], hf) > 0
-    lo, hi = np.percentile(shape[inside], [1, 99]) if inside.any() else (shape.min(), shape.max())
-    h = (shape - lo) / max(hi - lo, 1e-9) * ts.relief
+    if shape is not None:
+        inside = _rasterise([plan.boundary], hf) > 0
+        lo, hi = np.percentile(shape[inside], [1, 99]) if inside.any() else (shape.min(), shape.max())
+        h = (shape - lo) / max(hi - lo, 1e-9) * ts.relief
     h = thermal_erosion(h, c, ts.erosion_passes, ts.talus_deg)
     hf.h = h
 
@@ -231,6 +276,8 @@ def natural_terrain(plan, ts: TerrainSettings, extent: tuple[float, float, float
         if g[0] < g[-1]:                                       # it flows towards the lower end
             dense, g, s = dense[::-1], g[::-1], s[-1] - s[::-1]
         water = np.minimum.accumulate(g) - FLOODPLAIN - 0.5
+        if ts.kind == "coastal":
+            water = np.maximum(water, SEA)                     # it meets the sea at sea level
         half = plan.settings.river_width / 2
         river = River(dense, s, water, half)
         # carve: the channel, a flat floodplain beside it, then the valley side back to the natural ground
@@ -247,6 +294,8 @@ def natural_terrain(plan, ts: TerrainSettings, extent: tuple[float, float, float
         carved = fp + (h - fp) * t
         bank = np.clip((d_river - (half - 4.0)) / 12.0, 0.0, 1.0)     # the channel's sides: under the water
         carved = np.where(d_river < half + 8.0, (w - CHANNEL) + (fp - (w - CHANNEL)) * bank, carved)  # to its edge
+        if ts.kind == "coastal":
+            carved = np.where(h < SEA, np.minimum(h, carved), carved)   # no floodplain out at sea
         hf.h = carved
     return hf, river, d_river
 

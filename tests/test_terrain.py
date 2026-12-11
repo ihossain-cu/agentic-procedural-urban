@@ -57,7 +57,7 @@ def _extent(plan, pad=300.0):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_heightfield_is_deterministic_finite_and_in_range(plan, kind):
-    ts = TerrainSettings(kind=kind, relief=20.0)
+    ts = TerrainSettings(kind=kind, relief=20.0, coast=-math.pi / 2 if kind == "coastal" else None)
     a, river, d = natural_terrain(plan, ts, _extent(plan), seed=3)
     b, _, _ = natural_terrain(plan, ts, _extent(plan), seed=3)
     c, _, _ = natural_terrain(plan, ts, _extent(plan), seed=4)
@@ -190,7 +190,8 @@ def test_ground_stays_under_town_surfaces(tt):
     for g in surfaces:
         a, b, c = plane_fit(g["points"])
         cx, cy = centroid([p[:2] for p in g["points"]])
-        for x, y, _ in g["points"] + [[cx, cy, 0]]:
+        inner = [[cx, cy, 0]] if point_in_polygon(cx, cy, [q[:2] for q in g["points"]]) else []   # concave plazas
+        for x, y, _ in g["points"] + inner:
             worst = max(worst, hf(x, y) - (a * x + b * y + c))
     assert worst <= -SINK + 1e-6
 
@@ -280,3 +281,72 @@ def test_blender_renders_a_scene_on_terrain(tmp_path):
     res = render_scene(sc, tmp_path, views=("aerial", "top"), resolution=64, timeout_s=300)
     assert res.stats["terrain_meshes"] == 1 and set(res.renders) == {"aerial", "top"}
     assert all(Path(p).is_file() for p in res.renders.values())
+
+
+# ------------------------------------------------------------------ step 2: streets that follow the slope, coastal towns
+
+def _steep(seed, aware, kind="hill_town", relief=45.0, **kw):
+    ts = TerrainSettings(kind=kind, relief=relief, slope_aware=aware, **kw)
+    return make_generated_town(TownSpec(streets=StreetSettings(), seed=seed, terrain=ts), plants=FAKE_PLANTS)
+
+
+@pytest.mark.parametrize("seed", [0, 6])
+def test_streets_follow_the_slope(seed):
+    off, _ = _steep(seed, False)
+    on, parts = _steep(seed, True)
+    a, b = off.stats["terrain"], on.stats["terrain"]
+    assert b["streets_over_15pct"] < 0.5 * a["streets_over_15pct"]
+    assert b["streets_over_15pct"] < 0.05 and b["street_grade_p90"] < a["street_grade_p90"]
+    assert on.stats.get("buildings", 0) > 100                       # still a town, not a few streets
+    assert parts["plan"].terrain is not None                         # the ground the streets grew on is reused
+
+
+def test_slope_steering_does_not_touch_flat_towns():
+    """Flat towns: no terrain, so growth is the same random sequence (also checked by the recorded hashes)."""
+    a = grow_streets(StreetSettings(seed=4))
+    b = grow_streets(StreetSettings(seed=4), None)
+    assert a.graph.nodes == b.graph.nodes and a.terrain is None
+
+
+@pytest.fixture(scope="module")
+def coast():
+    spec = to_town_spec(CitySpec(seed=0, terrain=Terrain(kind="coastal", coast="south")))
+    return make_generated_town(spec, plants=FAKE_PLANTS)
+
+
+def test_coastal_town_stays_on_land(coast):
+    town, parts = coast
+    plan = parts["plan"]
+    hf = plan.terrain[0]
+    assert any(m["source"]["kind"] == "sea" for m in town.terrain)
+    # the sea lies to the south of the centre, the land rises inland
+    cx, cy = plan.centre
+    assert hf(cx, cy - 0.8 * plan.settings.radius) < 0 < hf(cx, cy) < hf(cx, cy + 0.6 * plan.settings.radius)
+    for n in plan.graph.adj:                                          # no street runs into the sea
+        assert hf(*plan.graph.nodes[n]) > 0.0
+    for key, p in town.instances:
+        assert p["z"] > 0.0
+    assert town.stats["terrain"]["sea_share_in_town"] > 0.0
+
+
+def test_coastal_river_reaches_the_sea_at_sea_level(coast):
+    town, parts = coast
+    river = parts["plan"].terrain[1]
+    assert river.water[-1] == pytest.approx(0.0) and np.all(np.diff(river.water) <= 1e-9)
+    hf = parts["plan"].terrain[0]
+    for g in town.ground:                                             # no river bank drawn out over the sea
+        if g["role"] == "bank":
+            assert max(hf(p[0], p[1]) for p in g["points"]) > 0.0
+
+
+def test_city_spec_coast_fields():
+    _, errs = validate_city({"terrain": {"kind": "coastal"}})
+    assert errs and "needs coast" in errs[0]
+    _, errs = validate_city({"terrain": {"kind": "hill_town", "coast": "south"}})
+    assert errs and "only used when kind is coastal" in errs[0]
+    _, errs = validate_city({"terrain": {"kind": "coastal", "coast": "south"}, "river": {"flow": "west-east"}})
+    assert errs and "towards the sea" in errs[0]
+    spec, errs = validate_city({"terrain": {"kind": "coastal", "coast": "south"}, "river": {"flow": "south-north"}})
+    assert not errs
+    st = to_town_spec(CitySpec(terrain=Terrain(kind="coastal", coast="east"))).streets
+    assert st.river_angle == pytest.approx(0.0)                       # a river with no course runs to the sea

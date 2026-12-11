@@ -25,7 +25,7 @@ from .geom2d import Polygon, add, centroid, dist, heading, mul, point_in_polygon
 from .lots import Lot, fit_rect, split_lots
 from .meshes import building_mesh, plant_meshes
 from .streets import WIDTH, StreetPlan, StreetSettings, grow_streets
-from .terrain import BLOCK_FLAT, FLOODPLAIN, TerrainSettings, TownGround
+from .terrain import BLOCK_FLAT, FLOODPLAIN, SEA, TerrainSettings, TownGround
 from .town import Town
 from .vegetation import keys_by_species, poisson_disk, scatter
 
@@ -190,7 +190,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     if st.seed != spec.seed:
         st = StreetSettings(**{**st.__dict__, "seed": spec.seed})
     rng = random.Random(spec.seed + 101)
-    plan = grow_streets(st)
+    plan = grow_streets(st) if spec.terrain is None else grow_streets(st, spec.terrain, spec.seed)
     blocks = find_blocks(plan)
     use = land_use(plan, blocks, spec, rng)
 
@@ -289,7 +289,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     terrain_meshes, hf = [], None
     if tg is not None:
         plants_on = [p for k, p in instances if k not in designs]
-        terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras)
+        terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras, spec.terrain.kind == "coastal")
         stats["terrain"] = tstats
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
     town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines,
@@ -446,19 +446,13 @@ def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
 # ---------------------------------------------------------------- terrain (only when TownSpec.terrain is set)
 
 _LAND = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"], "retail": COLORS["court"]}
-COUNTRY_PAD = 300.0
-
-
-def _country_extent(plan: StreetPlan):
-    xs, ys = zip(*plan.boundary)
-    return (min(xs) - COUNTRY_PAD, max(xs) + COUNTRY_PAD, min(ys) - COUNTRY_PAD, max(ys) + COUNTRY_PAD)
 
 
 def _fit_streets(plan: StreetPlan, spec: TownSpec) -> TownGround:
     """Natural ground, river valley and graded junctions."""
-    from .terrain import natural_terrain
+    from .terrain import country_extent, natural_terrain
 
-    hf, river, d_river = natural_terrain(plan, spec.terrain, _country_extent(plan), spec.seed)
+    hf, river, d_river = plan.terrain or natural_terrain(plan, spec.terrain, country_extent(plan.boundary), spec.seed)
     tg = TownGround(hf, river, d_river, plan.graph)
     tg.grade_streets(spec.terrain.grade_weight)
     if plan.river:
@@ -519,6 +513,9 @@ def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: Tow
         for left, right, color, role, dz, rise in strips:
             for k in range(n - 1):
                 quad = [left[k], right[k], right[k + 1], left[k + 1]]
+                ref = (bl[k], br[k], bl[k + 1], br[k + 1]) if role == "water" else quad
+                if all(tg.hf(*p) < SEA for p in ref):
+                    continue                                  # out at sea: the river has reached it
                 zq = [wz[k] + rise, wz[k] + rise, wz[k + 1] + rise, wz[k + 1] + rise]
                 if signed_area(quad) < 0:
                     quad, zq = quad[::-1], zq[::-1]
@@ -611,7 +608,8 @@ def _lerp(p, q, t):
 STANDING = ("sidewalk", "centre", "mixed", "residential", "retail", "park")   # surfaces plants stand on
 
 
-def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants: list[dict], cameras: dict):
+def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants: list[dict], cameras: dict,
+                    coastal: bool = False):
     """Walls, the conformed ground mesh, the height of every plant (on the town surface under it, else on
     the ground mesh), camera height and statistics."""
     import numpy as np
@@ -637,6 +635,9 @@ def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants
                  if point_in_polygon(x, y, poly)]
         pl["z"] = round(max(under) if under else hf(x, y), 2)
     meshes = [hf.to_mesh()]
+    if coastal:
+        from .terrain import country_extent, sea_mesh
+        meshes.append(sea_mesh(country_extent(plan.boundary)))
     walls = tg.walls_mesh()
     if walls:
         meshes.append(walls)
@@ -648,7 +649,9 @@ def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants
     grades = tg.grades()
     from .terrain import _rasterise
     inside = _rasterise([plan.boundary], tg.hf) > 0
-    nat = tg.hf.h[inside]
+    nat = sea = tg.hf.h[inside]
+    if coastal:
+        nat = nat[nat >= 0.0]                       # relief and averages over the land
     heights = tg.wall_heights()
     cut = [abs(tg.node_z[n] - tg.hf(*plan.graph.nodes[n])) for n in tg.node_z]
     stats = {
@@ -662,6 +665,7 @@ def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants
         "walls": len(tg.walls),
         "wall_max_m": round(max(heights), 2) if heights else 0.0,
         "grid_cells": list(hf.shape),
+        **({"sea_share_in_town": round(float((sea < 0).mean()), 3)} if coastal else {}),
     }
     return meshes, hf, stats
 
@@ -699,18 +703,26 @@ def main() -> None:
     p.add_argument("--engine", default="WORKBENCH", choices=["WORKBENCH", "EEVEE", "CYCLES"])
     p.add_argument("--detail", choices=["lowpoly", "full"], default="lowpoly",
                    help="plant detail: full has about 8x the faces (high-detail renders)")
-    p.add_argument("--terrain", choices=["flat", "rolling", "hill_town", "valley"], default="flat",
+    p.add_argument("--terrain", choices=["flat", "rolling", "hill_town", "valley", "coastal"], default="flat",
                    help="ground shape (flat: as before terrain existed)")
+    p.add_argument("--coast", default="south", help="coastal: direction of the sea (north, south-east, ...)")
+    p.add_argument("--flat-streets", action="store_true", help="grow streets as on flat ground (no slope steering)")
     p.add_argument("--relief", choices=["gentle", "moderate", "steep"], default="moderate")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
+    from .spec import BEARING
     from .terrain import RELIEF
     for seed in args.seeds:
         t0 = time.time()
-        terrain = None if args.terrain == "flat" else TerrainSettings(kind=args.terrain, relief=RELIEF[args.relief])
-        spec = TownSpec(streets=StreetSettings(radius=args.radius, river=not args.no_river), seed=seed,
-                        plant_detail=args.detail, terrain=terrain)
+        terrain = None if args.terrain == "flat" else TerrainSettings(
+            kind=args.terrain, relief=RELIEF[args.relief], slope_aware=not args.flat_streets,
+            coast=math.radians(BEARING[args.coast]) if args.terrain == "coastal" else None)
+        if args.terrain == "coastal":                     # the river runs to the sea
+            spec_streets = StreetSettings(radius=args.radius, river=not args.no_river, river_angle=terrain.coast)
+        else:
+            spec_streets = StreetSettings(radius=args.radius, river=not args.no_river)
+        spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain)
         town, _ = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "

@@ -27,6 +27,9 @@ How description words map to the specification:
   the hill top if the description gives one, else null for a hill on the old centre);
   "in a valley", "between hills", "river valley", "gorge" -> kind valley (needs a river);
   "hilly", "rolling hills", "undulating" -> kind rolling;
+  "harbour", "port", "seaside", "fishing town", "on the coast", "on the bay" -> kind coastal with coast the
+  direction of the sea ("on the south coast" -> coast south); a river in a coastal town runs to the sea, so
+  leave river.flow null or pick a course towards the coast;
   "gently sloping", "low hills" -> relief gentle; "steep", "mountain", "rugged" -> relief steep; else moderate
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""
@@ -43,7 +46,8 @@ Revision strategies, in order of preference:
 - a district with too few streets to judge: increase radius or use smaller blocks
 - something the description asks for that the specification lacks (a park, a river, a district): add it
 - terrain that does not read as asked: raise or lower terrain.relief, or move terrain.high_ground; a hill town
-  whose centre is not high may have its hill top too far from the centre (set high_ground to null)
+  whose centre is not high may have its hill top too far from the centre (set high_ground to null); streets
+  that come out too steep or too few on a hillside: lower terrain.relief
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not
 declare a match while notes remain unless you explain why the description is still met."""

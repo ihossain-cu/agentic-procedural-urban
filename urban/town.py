@@ -235,6 +235,8 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
     hf = getattr(town, "heightfield", None)
     if hf is not None:
         d.rectangle([0, 0, size, size], fill=COUNTRY)
+        if any((m.get("source") or {}).get("kind") == "sea" for m in town.terrain):
+            img.paste(WATER, mask=_below_sea(hf, (x0, x1, y0, y1), size))
     for poly in sorted(town.ground, key=lambda p: p["z"]):
         d.polygon([px(p[0], p[1]) for p in poly["points"]], fill=poly["color"])
     if hf is not None:                               # hillshade and 5 m contours over the ground
@@ -260,6 +262,21 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
 
 
 COUNTRY = "#9fb57f"
+
+
+WATER = "#6f9fc4"
+
+
+def _below_sea(hf, extent, size: int):
+    """Mask of the plan where the ground is under the sea."""
+    import numpy as np
+    from PIL import Image
+
+    x0, x1, y0, y1 = extent
+    span = max(x1 - x0, y1 - y0)
+    s = np.arange(size) + 0.5
+    X, Y = np.meshgrid(x0 + s / size * span, y0 + (size - s) / size * span)
+    return Image.fromarray(((hf.sample(X, Y) < 0.0) * 255).astype("uint8"))
 
 
 def _shade(img, hf, extent, size: int, contour: float = 5.0):

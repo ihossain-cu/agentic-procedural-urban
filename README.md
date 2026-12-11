@@ -86,11 +86,11 @@ python -m urban.generate --seeds 6 --render                # aerial, top-down an
 
 ## Terrain
 
-Towns can stand on hills or in a valley instead of on flat ground (`urban/terrain.py`). The default is still flat, and a flat town's scene is identical, byte for byte, to what it was before terrain existed (`tests/test_terrain.py` checks recorded hashes for six towns).
+Towns can stand on hills, in a valley or on a coast instead of on flat ground (`urban/terrain.py`). The default is still flat, and a flat town's scene is identical, byte for byte, to what it was before terrain existed (`tests/test_terrain.py` checks recorded hashes for six towns).
 
 ![A hill town and a valley town, plan views with hillshade and 5 m contours](docs/terrain_plans.png)
 
-*Left: hill town (seed 6), with the old centre 11 m above the town's average. Right: valley town (seed 0), where the land rises about 23 m from the river to the ridges. Plan views with hillshade and 5 m contours, drawn without Blender.*
+*Left: hill town (seed 6), with the old centre 11 m above the town's average. Right: valley town (seed 0), where the land rises about 23 m from the river to the ridges. Plan views with hillshade and 5 m contours, drawn without Blender. Moderate relief, streets steering on the slope.*
 
 | Aerial (hill town, seed 6) | Street level |
 |---|---|
@@ -103,8 +103,18 @@ Towns can stand on hills or in a valley instead of on flat ground (`urban/terrai
 - **rolling:** noise only.
 - **hill_town:** a dome on the old centre, or towards `high_ground`.
 - **valley:** land rising from the river to ridges beyond the town edge.
+- **coastal:** the sea on the `coast` side, with a shore about 0.45 of the radius from the centre and land rising inland. A sea surface at 0 m covers the whole extent, and the land hides it where it is higher.
 
-The river carves its own valley: a channel under the water, a flat floodplain 1.2 m above it, then the valley side. The water surface follows the ground along the river, smoothed, and never rises downstream.
+The river carves its own valley: a channel under the water, a flat floodplain 1.2 m above it, then the valley side. The water surface follows the ground along the river, smoothed, and never rises downstream. In a coastal town it meets the sea at sea level.
+
+**Streets follow the slope.** The ground is made before the streets, from the same centre, edge and river, and the street generator sees it (`grow_streets(settings, terrain)`):
+
+- **Main roads** bend up to about 60° off their direction to stay under a 7% grade, the way roads climb a hillside.
+- **Side streets** in organic districts turn by up to 60° to stay under 10%. A street that can't do that, or a joining or infill street steeper than 16%, is not built.
+- **Planned grids** on a slope turn to the contours, so the closely spaced streets run level and the others climb.
+- **Coastal towns:** streets stay on land at least 1 m above the sea, and main roads end at the shore.
+
+`TerrainSettings.slope_aware=False` grows the streets as on flat ground, which is used for the comparison below. Flat towns take none of these paths, so their streets are unchanged.
 
 **How the town sits on it.** Towns on slopes are built in level pieces, and so is this one:
 
@@ -129,29 +139,55 @@ Buildings and plants are unchanged, so this needs no new version of either gener
 | Town seed | Ground | Layout time | Ground and wall faces | Relief (m) | Centre above average (m) | Street grade, median / 90th pct | Streets over 15% | Walls (highest) |
 |---|---|---|---|---|---|---|---|---|
 | 0 | flat | 1.07 s | – | – | – | – | – | – |
-| 0 | rolling | 1.72 s | 62,098 | 20.0 | 1.4 | 1.7% / 5.7% | 0.7% | 293 (5.1 m) |
-| 0 | hill_town | 1.44 s | 62,137 | 25.4 | 12.8 | 2.8% / 7.3% | 4.8% | 332 (12.3 m) |
-| 0 | valley | 1.34 s | 62,185 | 22.9 | −4.5 | 2.6% / 6.1% | 0% | 380 (6.7 m) |
-| 6 | flat | 0.92 s | – | – | – | – | – | – |
-| 6 | rolling | 1.12 s | 59,964 | 20.3 | −2.9 | 1.7% / 6.7% | 0.8% | 316 (7.7 m) |
-| 6 | hill_town | 1.19 s | 60,010 | 20.3 | 11.1 | 2.6% / 7.6% | 5.5% | 362 (8.5 m) |
-| 6 | valley | 1.19 s | 60,012 | 22.6 | −6.2 | 2.4% / 5.2% | 0% | 364 (8.8 m) |
+| 0 | rolling | 1.12 s | 62,218 | 20.0 | 1.4 | 1.8% / 5.7% | 0% | 413 (6.1 m) |
+| 0 | hill_town | 1.56 s | 62,232 | 25.4 | 12.8 | 2.5% / 6.4% | 1.3% | 427 (21.6 m) |
+| 0 | valley | 1.32 s | 62,196 | 22.9 | −4.5 | 2.3% / 5.8% | 0% | 391 (5.4 m) |
+| 6 | flat | 0.82 s | – | – | – | – | – | – |
+| 6 | rolling | 1.24 s | 60,206 | 20.3 | −2.9 | 1.9% / 6.0% | 1.0% | 558 (6.5 m) |
+| 6 | hill_town | 1.57 s | 60,196 | 20.3 | 11.1 | 2.7% / 6.3% | 1.6% | 548 (9.3 m) |
+| 6 | valley | 1.01 s | 60,115 | 22.6 | −6.2 | 2.4% / 4.9% | 0% | 467 (5.8 m) |
 
-*Moderate relief (20 m), low-poly plants, one process (seeds 3 and 5 are similar). The terrain adds about 0.1–0.6 s per town (timings vary by about ±0.3 s between runs on this machine) and about 60,000 faces, or 5–7% of a town's 0.8–1.4 million. Buildings and plants keep their shared meshes.*
+*Moderate relief (20 m), low-poly plants, one process. The terrain adds about 0.1–0.7 s per town (timings vary by about ±0.3 s between runs on this machine) and about 60,000 faces, or 4–7% of a town's 0.8–1.4 million. Buildings and plants keep their shared meshes. A terrain town has a different street plan from the flat town with the same seed, because its streets grew on the slope.*
+
+**What steering on the slope does.** Averages over seeds 0, 3, 5 and 6, comparing streets grown on the slope with streets grown as on flat ground (`slope_aware=False`), with full plants:
+
+| Terrain | Streets | Layout time | Street grade, 90th pct | Streets over 10% | Streets over 15% | Buildings | Street length (km) | Walls, 90th pct / highest |
+|---|---|---|---|---|---|---|---|---|
+| hill_town moderate | as on flat | 0.97–1.35 s | 7.5% | 6.5% | 5.1% | 142–204 | 10.7 | 3.2 / 12.3 m |
+| hill_town moderate | on the slope | 1.06–1.39 s | 6.3% | 2.6% | **1.9%** | 147–243 | 10.9 | 3.5 / 21.5 m |
+| hill_town steep | as on flat | 1.14–1.36 s | 19.3% | 31.2% | 15.5% | 142–204 | 10.7 | 6.5 / 25.5 m |
+| hill_town steep | on the slope | 1.19–1.42 s | 10.1% | 10.4% | **2.5%** | 137–237 | 10.6 | 6.8 / 21.8 m |
+| rolling steep | as on flat | 1.08–1.35 s | 14.8% | 21.8% | 10.3% | 142–204 | 10.7 | 6.4 / 19.4 m |
+| rolling steep | on the slope | 1.08–1.35 s | 9.8% | 9.9% | **3.0%** | 89–189 | 9.7 | 6.6 / 19.1 m |
+| valley moderate | as on flat | 0.97–1.38 s | 5.9% | 1.0% | 0.1% | 142–204 | 10.7 | 2.9 / 8.8 m |
+| valley moderate | on the slope | 1.10–1.30 s | 5.7% | 0.8% | 0.2% | 128–231 | 10.7 | 3.1 / 8.6 m |
+| coastal moderate (sea south) | as on flat | 0.84–1.14 s | 5.3% | 0.2% | 0.1% | 105–164 | 8.4 | 2.7 / 7.5 m |
+| coastal moderate (sea south) | on the slope | 0.94–1.29 s | 5.8% | 0.8% | 0.0% | 121–184 | 8.4 | 3.0 / 6.8 m |
+
+- On steep hills the share of streets steeper than 15% falls from 10–16% to 2.5–3%, and the 90th-percentile grade falls from 15–19% to about 10%.
+- On moderate relief it falls from 5% to 2%. Valleys and coasts already had gentle streets.
+- The cost: refused streets make some steep towns smaller. One steep rolling town has 89 buildings instead of 176.
+- Most of the streets that are still steep are main roads (19 of 25 over 15% across the four steep hill towns). About 40% of them are near the river, where they come down to a bridge. A main road keeps its general direction, so it can only bend so far.
+
+![A coastal town and a steep hill town](docs/terrain_step2.png)
+
+*Left: coastal town (seed 0, sea to the south), with the river running down to the sea and the streets stopping above the shore. Right: steep hill town (seed 6), with main roads winding to hold their grade. Blender 5.0 Workbench renders.*
 
 ```bash
 python -m urban.generate --seeds 6 --terrain hill_town --plan hill.png         # plan view with hillshade
 python -m urban.generate --seeds 0 --terrain valley --relief steep --render     # Blender renders
+python -m urban.generate --seeds 0 --terrain coastal --coast south --plan coast.png
+python -m urban.generate --seeds 6 --terrain hill_town --relief steep --flat-streets --plan before.png   # no slope steering
 ```
 
-In a city specification: `CitySpec(terrain=Terrain(kind="hill_town", relief="moderate", high_ground="north"))`. The planner picks only the kind, the relief (gentle, moderate or steep: about 8, 20 or 45 m) and the direction of the hill top. Code turns these into numbers. Generation statistics report the measurements in the table above.
+In a city specification: `CitySpec(terrain=Terrain(kind="hill_town", relief="moderate", high_ground="north"))` or `Terrain(kind="coastal", coast="south")`. The planner picks only the kind, the relief (gentle, moderate or steep: about 8, 20 or 45 m), the direction of the hill top and the direction of the sea. A coastal town's river must run towards the sea: validation refuses a course along the coast, and a river with no course runs to the sea. Code turns these into numbers. Generation statistics report the measurements in the table above.
 
 Limitations, stated plainly:
 
-- **Streets ignore the slope.** The street plan is still grown without knowing the height, so on a hill about 5% of streets are steeper than 15%. Slope-aware street growth is the next step.
-- **Tall walls.** Back-to-back lots facing streets at different heights can meet at retaining walls up to about 12 m.
-- **The critic doesn't see terrain yet.** The planner prompt maps "hill town", "valley" and "rolling hills" to terrain, but the critic gets no terrain notes yet.
-- **Not yet built:** coastal towns, vegetation that responds to slope and moisture (moisture is computed but not used yet), and countryside woodland.
+- **Tall walls.** Most walls are low (90th percentile 3–7 m), but a few reach 20 m. They appear where a lot on high ground borders a road dropping to a bridge, or where back-to-back lots face streets at different heights. Stepped terraces would break these up.
+- **The shore is left empty.** Coastal towns stop at the town edge, often 30–100 m short of the shore. There is no waterfront street, quay or harbour yet.
+- **The critic doesn't see terrain yet.** The planner prompt maps "hill town", "valley", "rolling hills" and "harbour" or "seaside" to terrain, but the critic gets no terrain notes yet (step 4).
+- **Not yet built:** vegetation that responds to slope and moisture (moisture is computed but not used yet), and countryside woodland. Large riverside blocks fill with bank trees, which reads as a wooded valley.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
 ## City specifications and the MCP server
@@ -325,6 +361,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Terrain (step 1 done):** hill towns, valleys and rolling ground, with graded streets, terraces and retaining walls. Next: slope-aware streets, coastal towns, vegetation by slope and moisture.
+- **Terrain (steps 1–2 done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces and retaining walls. Next: vegetation by slope and moisture, then terrain measurements and notes for the critic.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.

@@ -45,21 +45,29 @@ class River(BaseModel):
 
 
 class Terrain(BaseModel):
-    kind: Literal["flat", "rolling", "hill_town", "valley"] = Field(
+    kind: Literal["flat", "rolling", "hill_town", "valley", "coastal"] = Field(
         "flat", description="flat: level ground; rolling: low hills all round; hill_town: the town on a hill, "
                             "its top at high_ground; valley: the river runs along the bottom of a valley and the "
-                            "land rises on both sides (needs a river).")
+                            "land rises on both sides (needs a river); coastal: the sea on one side (coast), the "
+                            "land rising inland from the shore.")
     relief: Literal["gentle", "moderate", "steep"] = Field(
         "moderate", description="How hilly: height range across the town of about 8 m (gentle), 20 m (moderate) "
                                 "or 45 m (steep). Ignored when kind is flat.")
     high_ground: Optional[Direction] = Field(
         None, description="hill_town only: where the hill top lies, seen from the town centre; null puts it on "
                           "the old centre.")
+    coast: Optional[Direction] = Field(
+        None, description="coastal only (and required there): the direction of the sea, seen from the town centre.")
 
     @model_validator(mode="after")
     def _consistent(self):
         if self.high_ground is not None and self.kind != "hill_town":
             raise ValueError(f"high_ground is only used when kind is hill_town; set it to null or set kind to hill_town "
+                             f"(kind is {self.kind})")
+        if self.kind == "coastal" and self.coast is None:
+            raise ValueError("a coastal town needs coast: the direction of the sea from the centre, e.g. \"south\"")
+        if self.coast is not None and self.kind != "coastal":
+            raise ValueError(f"coast is only used when kind is coastal; set it to null or set kind to coastal "
                              f"(kind is {self.kind})")
         return self
 
@@ -84,10 +92,22 @@ class CitySpec(BaseModel):
         dup = {d for d in dirs if dirs.count(d) > 1}
         if dup:
             raise ValueError(f"each direction may have only one district; repeated: {sorted(dup)}")
+        t = self.terrain
+        if t.kind == "coastal" and self.river.present and self.river.flow:
+            ok = [f for f, a in FLOW.items() if _axis_gap(a, BEARING[t.coast]) <= 45]
+            if self.river.flow not in ok:
+                raise ValueError(f"the river must run towards the sea ({t.coast}), not along the coast; "
+                                 f"choose river.flow from {ok} or null")
         if self.terrain.kind == "valley" and not self.river.present:
             raise ValueError("terrain.kind valley needs a river along the valley floor; set river.present true, "
                              "or choose terrain.kind rolling")
         return self
+
+
+def _axis_gap(a_deg: float, b_deg: float) -> float:
+    """Angle between two directions taken as lines (0-90 degrees)."""
+    d = abs(a_deg - b_deg) % 180
+    return min(d, 180 - d)
 
 
 def validate_city(data: dict) -> tuple[CitySpec | None, list[str]]:
@@ -109,7 +129,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
         block_outer=outer,
         seed=spec.seed,
         district_bearings=tuple((math.radians(BEARING[d.direction]), REGULARITY[d.character]) for d in spec.districts),
-        river_angle=math.radians(FLOW[spec.river.flow]) if spec.river.flow else None,
+        river_angle=(math.radians(FLOW[spec.river.flow]) if spec.river.flow else
+                     math.radians(BEARING[spec.terrain.coast]) if spec.terrain.kind == "coastal" else None),
         river_offset=spec.river.distance_from_centre,
     )
     # districts that were not asked for are organic (old town or suburb): a grid appears only where asked
@@ -117,7 +138,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     t = spec.terrain
     terrain = None if t.kind == "flat" else TerrainSettings(
         kind=t.kind, relief=RELIEF[t.relief],
-        high_ground=math.radians(BEARING[t.high_ground]) if t.high_ground else None)
+        high_ground=math.radians(BEARING[t.high_ground]) if t.high_ground else None,
+        coast=math.radians(BEARING[t.coast]) if t.coast else None)
     return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain)
 
 
