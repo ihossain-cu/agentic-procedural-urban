@@ -34,7 +34,8 @@ COLORS = {"marking": "#e8e4d8", "country": "#9fb57f", "water": "#6f9fc4", "stree
 # ground layers, bottom to top, far enough apart not to flicker in distant views: the green bank, the
 # river over it, streets and bridges over the river, then sidewalks a kerb's height above the street and
 # the land behind them
-Z = {"country": 0.0, "bank": 0.05, "water": 0.10, "local": 0.15, "main": 0.18, "sidewalk": 0.25, "land": 0.30}
+Z = {"country": 0.0, "bank": 0.05, "water": 0.10, "local": 0.15, "main": 0.18, "sidewalk": 0.25, "land": 0.30,
+     "parking": 0.34, "stall": 0.38}
 
 PARKING_DEPTH = 18.0   # street edge to shop fronts: stalls 5 m, aisle 6 m, stalls 5 m, walk 2 m
 
@@ -60,8 +61,7 @@ class TownSpec:
     bank_mix: dict = field(default_factory=lambda: {"willow": 3, "poplar": 2, "birch": 1})
     garden_mix: dict = field(default_factory=lambda: {"shrub": 3, "birch": 1, "maple": 1, "pine": 1})
     tree_spacing: float = 12.0
-    building_style: str = "classic"           # "typed": houses with porches and garages, townhouse rows (pba typologies)
-    retail_share: float = 0.0                 # of built blocks, given to strip malls and shopping plazas
+    retail_share: float = 0.04                # of built blocks, given to strip malls and shopping plazas
     seed: int = 0
 
 
@@ -199,7 +199,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     counts = dict(spec.designs)
     if spec.retail_share > 0:
         counts.setdefault("mall", 6)          # appended last, so the other designs are drawn as before
-    designs = catalog(random.Random(spec.seed + 7), counts, spec.building_style)
+    designs = catalog(random.Random(spec.seed + 7), counts)
     bmeshes = {k: building_mesh(s) for k, s in designs.items()}
     local = {k: tuple(m["bbox"][:4]) for k, m in bmeshes.items()}
 
@@ -355,7 +355,7 @@ def _parking(corners, inward) -> list[dict]:
     out_n = mul(inward, -1)                           # from the building towards the street
     depth = PARKING_DEPTH - 0.5
     pave = [c0, c1, add(c1, mul(out_n, depth)), add(c0, mul(out_n, depth))]
-    out = [{"points": pave, "color": COLORS["parking"], "z": Z["land"] + 0.02, "role": "parking"}]
+    out = [{"points": pave, "color": COLORS["parking"], "z": Z["parking"], "role": "parking"}]
     u = unit(heading(c0, c1))
     w = dist(c0, c1)
     for row_start in (2.0, 13.0):                     # metres out from the shop fronts: stalls 5 m long
@@ -365,7 +365,7 @@ def _parking(corners, inward) -> list[dict]:
             q = add(p, mul(out_n, 5.0))
             h = mul(u, 0.06)
             out.append({"points": [add(p, mul(h, -1)), add(p, h), add(q, h), add(q, mul(h, -1))],
-                        "color": COLORS["marking"], "z": Z["land"] + 0.04, "role": "marking"})
+                        "color": COLORS["marking"], "z": Z["stall"], "role": "stall"})
             k += 2.6
     return out
 

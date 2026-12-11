@@ -32,7 +32,7 @@ The goal is a city hierarchy (city plan → districts → blocks and parcels →
 
 ![Four generated towns with buildings and plants](docs/generated_towns.png)
 
-*Four towns from four seeds, each generated in under a second: 200–320 buildings, about 1,300–1,750 plants, 1.2–1.7 million faces. Plan views drawn without Blender.*
+*Four towns from four seeds (0, 3, 5, 6), each generated in under a second: 140–200 buildings (townhouse rows and malls count as one), about 900–1,500 plants, 0.8–1.4 million faces. Plan views drawn without Blender.*
 
 ![Close-up of a town centre](docs/generated_centre.png)
 
@@ -48,30 +48,33 @@ A town is generated in five steps, each a module:
 
 1. **Streets** (`urban/streets.py`): grown like a real town; see below.
 2. **Blocks** (`urban/blocks.py`): the land the streets enclose, with sidewalks.
-3. **Land use** (`urban/generate.py`): the old centre carries shops and terraces; blocks on a main road near the centre are mixed; the rest is houses in gardens. A few mid-sized blocks, spread apart and off the main roads, become parks; awkward leftovers become plazas; land the river runs through stays green bank.
+3. **Land use** (`urban/generate.py`): the old centre carries shops and terraces; blocks on a main road near the centre are mixed; the rest is houses in gardens. A few mid-sized blocks, spread apart and off the main roads, become parks; a few large blocks on the main roads outside the centre become shopping; awkward leftovers become plazas; land the river runs through stays green bank.
 4. **Lots** (`urban/lots.py`): each block is split recursively along its oriented bounding box, back to back while it is too deep for one row, and only where both pieces keep a street front at least as wide as the buildings need. Lot size and depth follow land use (about 260 m² and 26 m deep in the centre, 480 m² and 28 m for houses), so a residential block holds two rows of houses back to back instead of one row with an empty middle; blocks wider than two rows of lots get a new street down the middle.
-5. **Buildings and plants** (`urban/designs.py`, `urban/generate.py`): designs from the buildings project in four kinds (house, rowhouse, commercial, civic), plus malls when shopping is asked for, and many sizes. Centre lots are filled with a continuous terrace along the street; house lots take the largest house that fits behind a front garden, facing the street. Trees line both sidewalks of every street (one species per district, another on the main roads), fill the parks with shrubs between them, grow in gardens and along the river banks.
+5. **Buildings and plants** (`urban/designs.py`, `urban/generate.py`): designs from the buildings project in five kinds (house, rowhouse, commercial, civic, mall) and many sizes. Centre lots are filled with a continuous terrace along the street; house lots take the largest house that fits behind a front garden, facing the street. Trees line both sidewalks of every street (one species per district, another on the main roads), fill the parks with shrubs between them, grow in gardens and along the river banks.
 
-**Building types and shopping (optional).** Two settings are off by default. With them off, towns are identical to before: a test checks this against a hash recorded before the change, and towns from three seeds were also checked by hand.
-- `building_style="typed"` (`TownSpec`, or `CitySpec.building_style`) draws houses and terraces from the buildings project's type samplers (`pba.typologies`, buildings 0.3).
-  - Houses get porches, steps, bay windows, and garage or side wings.
-  - Half the terrace designs are townhouse rows of 3–5 units with party walls and stoops, so one design fills a stretch of street. The other half are single narrow terraced houses with party walls, to fill the gaps.
-- `retail_share` (`CitySpec.shopping`: `none`, `some` ≈ 4% of built blocks, `many` ≈ 8%) turns large blocks (over 3,500 m²) into a `retail` land use, preferring blocks on the main roads outside the old town.
+**Building types and shopping.** Every generated town uses the buildings project's building types (`pba.typologies`, buildings 0.3):
+- **Houses** have porches, steps, bay windows, and garage or side wings.
+- **Terraces:** half the designs are townhouse rows of 3–5 units with party walls and stoops, so one design fills a stretch of street. The other half are single narrow terraced houses with party walls, to fill the gaps.
+- **Shopping:** about 4% of built blocks (`TownSpec.retail_share`, default 0.04) become `retail`. These are large blocks (over 3,500 m²), on the main roads where possible, outside the old town.
   - Their lots take a strip mall or a shopping plaza (a U of shop wings facing a courtyard), set back 18 m behind a paved forecourt with two rows of marked parking stalls.
-  - Retail uses its own random numbers, so the rest of the town keeps its land use.
-  - The planner maps words like "shopping plaza" or "townhouses" to these fields. The critic is told when shopping was asked for but no block was large enough.
+  - Retail uses its own random numbers, so the rest of the land use is what it would be without it.
+
+Commercial buildings in the centre and civic buildings are drawn as before. There are no switches in `CitySpec`: every planned town gets all the types.
 
 ![Shopping plazas with parking forecourts](docs/town_shopping.png)
 
-*Plan view of town seed 0 with `building_style="typed"` and `retail_share=0.05` (no Blender): left, a plaza mall behind its forecourt on a main road; right, two strip malls. The plan view draws each building as its bounding rectangle.*
+*Plan view of town seed 0 (no Blender): left, a plaza mall behind its forecourt on a main road; right, two strip malls. The plan view draws each building as its bounding rectangle.*
 
-| Town seed 0 | Layout time | Faces | Buildings (houses / terraces / commercial / malls) | Empty lots |
+| Town seed | Layout time | Faces | Buildings (houses / terraces / commercial / malls) | before the building types |
 |---|---|---|---|---|
-| default | 0.87 s | 1,068,403 | 59 / 95 / 24 / 0 | 21 |
-| typed | 0.86 s | 1,073,340 | 62 / 75 / 37 / 0 | 14 |
-| typed + retail 5% | 0.88 s | 1,033,707 | 53 / 55 / 31 / 3 | 19 |
+| 0 | 0.93 s | 1,033,707 | 53 / 55 / 31 / 3 | 59 / 95 / 24 / 0, 1,068,403 faces |
+| 3 | 0.80 s | 1,140,057 | 102 / 49 / 17 / 1 | 109 / 127 / 6 / 0, 1,191,181 faces |
+| 5 | 0.87 s | 1,370,424 | 106 / 80 / 17 / 1 | 122 / 88 / 20 / 0, 1,396,063 faces |
+| 6 | 0.76 s | 828,568 | 30 / 104 / 33 / 2 | 38 / 146 / 22 / 0, 843,083 faces |
 
-Layout times include building the low-poly plants. Each townhouse row counts as one building, so the typed town has more houses in about the same number of buildings. The planning-benchmark oracle is unchanged at 75 of 100 towns, because the reference specifications don't use the new fields. Not yet checked: Blender renders of the new types, and the agent benchmark, which needs an LLM key. A retail lot that no mall fits stays empty. Shoppers' cars, trolleys and signs are not modelled.
+Layout times include building the low-poly plants. A townhouse row counts as one building, so there are fewer "terraces" for the same frontage. The planning-benchmark oracle is unchanged at 75 of 100 towns.
+
+Not yet checked: Blender renders of the new types, and the agent benchmark, which needs an LLM key. The Blender renders below predate the building types. A retail lot that no mall fits stays empty (1–3 per town). Cars, trolleys and signs are not modelled.
 
 **Detail.** Towns are planned with low-poly plants (about 500–1,400 faces each; about 0.8 million faces for a town). For close views and final renders, `--detail full` rebuilds the same plants, same species, varieties, positions and sizes, at full detail (about 4,000–16,000 faces each; about 7 million faces for the same town, still one mesh per variety). Buildings always carry their full facade detail.
 
