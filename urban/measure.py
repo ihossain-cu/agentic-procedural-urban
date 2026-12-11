@@ -26,6 +26,15 @@ MIN_BLOCKS = 6             # a requested district needs this many blocks beyond 
 MIN_LAND_HA = 2.0          # or this much buildable land (planned grids have fewer, larger blocks)
 MIN_JUNCTION_ANGLES = 12
 STRAY_GRID_MIN = 0.45      # an unrequested district this regular reads clearly as a grid (a typical grid's median)
+# Terrain, calibrated on generated towns (seeds 0-11 set these; tests check seeds 12-23):
+RELIEF_BAND = {"gentle": (3, 15), "moderate": (15, 32), "steep": (32, 70)}   # measured relief_m per level (seen: 8-12, 18-27, 36-49)
+HILL_TOP_RANK = 0.8        # a hill town's centre must stand higher than this share of the town (seen: 0.91 or more)
+HILL_SIDE_RANK = 0.55      # ...or, with the hill top off to one side, this share (seen: 0.64 or more)
+HIGH_GROUND_OFF = 50       # the highest tenth of the land may lie this far (deg) from the asked direction
+VALLEY_RISE = 0.5          # a valley's sides stand this share of the relief above the river (seen: 0.66; rolling up to 0.44)
+SEA_MIN = 0.1              # a coastal town has at least this share of sea inside its edge (seen: 0.2 or more)
+SEA_OFF = 50               # the sea may lie this far (deg) from the asked direction
+STEEP_STREETS = 0.06       # share of street length over 15% grade above which streets are too steep (seen: 0.055 at most)
 
 def _mid(sec) -> float:
     return sec["from"] + ((sec["to"] - sec["from"]) % (2 * math.pi)) / 2
@@ -87,7 +96,55 @@ def measure_town(town, parts) -> dict:
         "park_share": round(sum(u == "park" for u in use.values()) / max(1, len(built)), 2),
         "buildings": st.get("buildings", 0), "plants": st.get("plants", 0), "malls": st.get("buildings mall", 0),
         "land_use": st.get("land_use", {}), "districts": districts,
+        "terrain": measure_terrain(town, plan),
     }
+
+
+def measure_terrain(town, plan) -> dict | None:
+    """The ground as the critic needs it, from the natural heightfield inside the town edge; None on flat
+    ground. relief_m: height range of the land (1st to 99th percentile); centre_above_mean_m: the old
+    centre against the town's average; high_ground: direction of the highest tenth of the land from the
+    centre; valley_rise_m: how much higher the land far from the river is than the land beside it; sea:
+    direction of the sea from the centre and its share of the area inside the town edge; streets and walls
+    from the generated town."""
+    if plan.terrain is None:
+        return None
+    import numpy as np
+
+    from .terrain import SEA, _rasterise
+
+    hf, river, d_river = plan.terrain
+    inside = _rasterise([plan.boundary], hf) > 0
+    X, Y = hf.grid()
+    h = hf.h
+    coastal = "sea_share_in_town" in town.stats.get("terrain", {})    # only a coastal town has a sea
+    land = inside & (h >= SEA) if coastal else inside
+    hl = h[land]
+    cx, cy = plan.centre
+    R = plan.settings.radius
+    out = {"relief_m": round(float(np.percentile(hl, 99) - np.percentile(hl, 1)), 1),
+           "centre_above_mean_m": round(hf(cx, cy) - float(hl.mean()), 1),
+           "centre_height_rank": round(float((hl < hf(cx, cy)).mean()), 2)}
+    top = land & (h >= np.percentile(hl, 90))
+    tx, ty = float(X[top].mean()), float(Y[top].mean())
+    out["high_ground"] = direction_of(heading((cx, cy), (tx, ty))) if dist((cx, cy), (tx, ty)) > 0.15 * R else "centre"
+    out["high_ground_bearing_deg"] = round(math.degrees(heading((cx, cy), (tx, ty))) % 360)
+    if d_river is not None:
+        near = land & (d_river < plan.settings.river_width / 2 + 40)
+        far = land & (d_river > 0.45 * R)
+        if near.any() and far.any():
+            out["valley_rise_m"] = round(float(h[far].mean() - h[near].mean()), 1)
+    sea = inside & (h < SEA) & coastal
+    disc = ((X - cx) ** 2 + (Y - cy) ** 2 < (1.3 * R) ** 2) & (h < SEA) & coastal
+    out["sea_share"] = round(float(sea.sum() / max(inside.sum(), 1)), 3)
+    if disc.any():
+        out["sea"] = direction_of(heading((cx, cy), (float(X[disc].mean()), float(Y[disc].mean()))))
+        out["sea_bearing_deg"] = round(math.degrees(heading((cx, cy), (float(X[disc].mean()), float(Y[disc].mean())))) % 360)
+    t = town.stats.get("terrain", {})
+    for k in ("street_grade_p90", "streets_over_15pct", "wall_max_m"):
+        if k in t:
+            out[k] = t[k]
+    return out
 
 
 def character_of(d: dict) -> str | None:
@@ -150,4 +207,42 @@ def compare_to_spec(spec: CitySpec, m: dict) -> list[str]:
         notes.append(f"{m['main_roads']} main roads instead of {spec.main_roads}.")
     if spec.parks > 0 and m["parks"] == 0:
         notes.append("No park was placed; there may be no suitable mid-sized block away from the main roads.")
+    return notes + terrain_notes(spec, m.get("terrain"))
+
+
+def terrain_notes(spec: CitySpec, t: dict | None) -> list[str]:
+    """Plain-language differences between the terrain asked for and the ground that was generated."""
+    want = spec.terrain
+    if want.kind == "flat":
+        return [] if t is None else ["The ground is hilly although flat ground was asked for."]
+    if t is None:
+        return [f"The ground is flat although {want.kind.replace('_', ' ')} terrain was asked for."]
+    notes = []
+    lo, hi = RELIEF_BAND[want.relief]
+    if not lo <= t["relief_m"] <= hi:
+        level = next(k for k, (a, b) in RELIEF_BAND.items() if a <= t["relief_m"] <= b) if t["relief_m"] >= 3 else "flat"
+        notes.append(f"The ground rises {t['relief_m']:.0f} m across the town, which reads as {level}, not {want.relief} "
+                     f"({lo}-{hi} m).")
+    if want.kind == "hill_town":
+        rank = HILL_SIDE_RANK if want.high_ground else HILL_TOP_RANK
+        if t["centre_height_rank"] < rank:
+            notes.append(f"The old centre does not stand on the hill: it is higher than only {t['centre_height_rank']:.0%} "
+                         f"of the town ({t['centre_above_mean_m']:+.0f} m against the average).")
+        if want.high_ground and (t["high_ground"] == "centre" or angle_diff(
+                math.radians(t["high_ground_bearing_deg"]), math.radians(BEARING[want.high_ground])) > math.radians(HIGH_GROUND_OFF)):
+            notes.append(f"The high ground lies {t['high_ground']}"
+                         f"{' (on the centre)' if t['high_ground'] == 'centre' else ''}, not {want.high_ground}.")
+    if want.kind == "valley":
+        rise = t.get("valley_rise_m")
+        if rise is None or rise < VALLEY_RISE * t["relief_m"]:
+            notes.append(f"The town does not read as a valley: the land away from the river stands only "
+                         f"{rise or 0:.0f} m above the land beside it, with {t['relief_m']:.0f} m of relief.")
+    if want.kind == "coastal":
+        if t["sea_share"] < SEA_MIN or "sea" not in t:
+            notes.append(f"The sea barely reaches the town ({t['sea_share']:.0%} of the area inside its edge).")
+        elif angle_diff(math.radians(t["sea_bearing_deg"]), math.radians(BEARING[want.coast])) > math.radians(SEA_OFF):
+            notes.append(f"The sea lies {t['sea']}, not {want.coast}.")
+    if t.get("streets_over_15pct", 0) > STEEP_STREETS:
+        notes.append(f"{t['streets_over_15pct']:.0%} of the street length is steeper than 15%; gentler relief, or the "
+                     f"centre on lower ground, would give walkable streets.")
     return notes

@@ -222,11 +222,42 @@ In a city specification: `CitySpec(terrain=Terrain(kind="hill_town", relief="mod
 
 *Hill town, moderate relief, low-poly plants. Woodland roughly doubles or triples a town's faces, because each tree is an instance of a shared mesh. That's why it is off by default and the planner is told to use it only when a description mentions woods.*
 
+**Measurements and notes for the critic.** `measure_town` now adds a `terrain` entry on hilly ground (it is `None` on flat ground). It is measured on the natural ground inside the town edge:
+
+| Measurement | What it is |
+|---|---|
+| `relief_m` | height range of the land, 1st to 99th percentile |
+| `centre_above_mean_m`, `centre_height_rank` | how high the old centre stands: metres above the town's average, and the share of the town it stands above |
+| `high_ground` | direction of the highest tenth of the land from the centre ("centre" if it is within 0.15 of the radius) |
+| `valley_rise_m` | how much higher the land far from the river (over 0.45 of the radius) is than the land within 40 m of the water |
+| `sea`, `sea_share` | direction of the sea from the centre, and its share of the area inside the town edge (coastal towns only) |
+| `street_grade_p90`, `streets_over_15pct`, `wall_max_m` | from the generated streets and walls |
+
+`compare_to_spec` turns these into plain-language notes, for example *"The old centre does not stand on the hill: it is higher than only 27% of the town (-5 m against the average)."* (a valley town judged as a hill town), *"The sea lies east, not south."* or *"The ground rises 44 m across the town, which reads as steep, not moderate (15-32 m)."* There are notes for:
+
+- relief outside its level's band (gentle 3–15 m, moderate 15–32 m, steep over 32 m);
+- a hill town whose centre is not high (it must stand above 80% of the town, or 55% when the hill top is off to one side);
+- high ground more than 50° from the asked direction;
+- a valley whose sides rise less than half the relief above the river;
+- a coastal town with under 10% sea, or the sea more than 50° from the asked direction;
+- more than 6% of street length steeper than 15%;
+- hilly ground when flat was asked for, and the reverse.
+
+The thresholds were set on generated towns from seeds 0–11 and checked on seeds 12–23 (11 terrain requests, 12 seeds each). In the checked half:
+
+- **False notes:** 0 of 132 towns made as asked got a terrain note.
+- **Detection:** 131 of 132 towns made from a different request got a note. The pairs were hill town vs rolling, hill town vs valley, high ground north vs south-west, valley vs rolling, valley vs hill town, sea south vs east, coastal vs rolling, three relief mix-ups, and flat vs rolling both ways. The one miss was a rolling town whose river happened to sit low enough to read as a valley.
+- In seeds 0–11, 3 of 12 rolling towns happened to put the centre on the highest ground, so they pass as hill towns. That is correct: they look like hill towns.
+
+Measured ranges over all 24 seeds, moderate relief unless stated: relief 18–27 m (gentle 8–12 m, steep 36–49 m); hill town centre above 92–100% of the town; valley sides 14–18 m above the river (rolling: −1 to 14 m); coastal sea share 18–27%; at most 5.5% of street length over 15% (steep rolling ground).
+
+The critic prompt now describes these measurements and how to act on each note. `tests/test_terrain.py` repeats the check on 18 held-out towns.
+
 Limitations, stated plainly:
 
 - **Tall walls.** Most walls are low (90th percentile 3–7 m), but a few reach 20 m. They appear where a lot on high ground borders a road dropping to a bridge, or where back-to-back lots face streets at different heights. Stepped terraces would break these up.
 - **The shore is left empty.** Coastal towns stop at the town edge, often 30–100 m short of the shore. There is no waterfront street, quay or harbour yet.
-- **The critic doesn't see terrain yet.** The planner prompt maps "hill town", "valley", "rolling hills" and "harbour" or "seaside" to terrain, but the critic gets no terrain notes yet (step 4).
+- **The notes judge the coarse shape only.** They check whether the centre is high, where the hill top and sea lie, whether there is a valley and how much relief there is. They don't judge whether the town *looks* like a hill town from the street, and the critic's terrain strategies have only been run with a scripted LLM (no agent benchmark run yet, see below).
 - **Plants have no seasons, age or new species yet.** The habitat only re-weights existing species. With woodland on, the aerial camera frames the woods as well, so the town looks smaller in the frame.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
@@ -292,6 +323,19 @@ For each description and configuration it records:
 
 Configurations: `full` (planner and critic, up to three revisions) and `planner_only` (no critic). The **oracle** generates each description's reference specification over several seeds: it meets the intent in 75% of towns (100 towns, 5 seeds), which is the ceiling for a planner without a critic. The rest are towns where the river, the main roads or chance squeeze a requested district, which is the critic's job.
 
+**Terrain descriptions.** Six more descriptions test terrain. They are a separate group (`--group terrain`), so the 20 town descriptions and their results above are unchanged:
+
+| Case | Description | Intended terrain |
+|---|---|---|
+| t01 | a hill town crowned by its old market place, with a river in the valley below | hill town, river |
+| t02 | a steep hill town climbing towards a castle hill to the north, with no river | hill town, steep, high ground north, no river |
+| t03 | a market town along a broad river valley, the land rising gently on both sides | valley, gentle, river |
+| t04 | a mill town in a steep, wooded river valley | valley, steep, woodland, river |
+| t05 | a harbour town on the south coast, where a river meets the sea | coastal, coast south, river |
+| t06 | a seaside town looking east over the sea, with no river | coastal, coast east, no river |
+
+The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°) and woodland where stated. Intent is judged on the town by the terrain notes above. **Oracle: the reference specifications meet the intent in 30 of 30 towns (5 seeds, 36 s).** The town oracle is still 75 of 100. The agents haven't been run on these six yet: that needs an API key, which this environment doesn't have.
+
 ### Results (gpt-5.6-luna, 20 descriptions)
 
 | Configuration | Planner score | Final score | Intent met | Critic rounds | Time per town |
@@ -307,6 +351,8 @@ Configurations: `full` (planner and critic, up to three revisions) and `planner_
 ```bash
 python -m urban.benchmark oracle --seeds 5                      # the ceiling, no LLM
 python -m urban.benchmark run --configs full planner_only       # 20 descriptions x 2 configs
+python -m urban.benchmark oracle --group terrain --seeds 5      # the 6 terrain descriptions
+python -m urban.benchmark run --group terrain                   # needs an API key
 python -m urban.benchmark report eval/results/results.csv
 ```
 
@@ -385,10 +431,10 @@ urban/terrain.py       heightfield (noise, erosion, river valley, moisture) and 
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
-urban/measure.py       district measurements and notes against the specification
+urban/measure.py       district and terrain measurements, notes against the specification
 urban/mcp_server.py    MCP server: schema, validation, generation, rendering, export
 urban/agent/           LangGraph planner and critic agents, CLI
-urban/benchmark.py     planning benchmark: 20 descriptions, scores, oracle, report
+urban/benchmark.py     planning benchmark: 20 town + 6 terrain descriptions, scores, oracle, report
 blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views
 tests/                 placement, town layout, streets, blocks, mesh format, scene validation, runner
 ```
@@ -401,6 +447,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Terrain (steps 1–3 done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, and optional woodland. Next: terrain measurements and notes for the critic.
+- **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. Next: run the agents on the terrain descriptions; waterfront streets and quays.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.

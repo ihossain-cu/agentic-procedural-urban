@@ -32,7 +32,7 @@ from .agent.graph import run_nodes
 from .agent.nodes import AgentSettings, make_nodes
 from .geom2d import angle_diff
 from .measure import compare_to_spec
-from .spec import BEARING, CitySpec, District
+from .spec import BEARING, FLOW, CitySpec, District, _axis_gap
 
 CONFIGS = {"full": {"max_iterations": 3}, "planner_only": {"max_iterations": 0}}
 
@@ -79,6 +79,22 @@ CASES = [
     {"id": "c20", "prompt": "a large old town of winding medieval streets in every direction, with no planned areas, and a river through it",
      "intent": {"river": True, "radius": (580, 900), "no_grid": True}},
 ]
+# Terrain descriptions, kept as their own group so the 20 town cases and their reported numbers stay as they were.
+TERRAIN_CASES = [
+    {"id": "t01", "prompt": "a hill town crowned by its old market place, with a river in the valley below",
+     "intent": {"river": True, "terrain": {"kind": "hill_town"}}},
+    {"id": "t02", "prompt": "a steep hill town climbing towards a castle hill to the north, with no river",
+     "intent": {"river": False, "terrain": {"kind": "hill_town", "relief": "steep", "high_ground": "north"}}},
+    {"id": "t03", "prompt": "a market town along a broad river valley, the land rising gently on both sides",
+     "intent": {"river": True, "terrain": {"kind": "valley", "relief": "gentle"}}},
+    {"id": "t04", "prompt": "a mill town in a steep, wooded river valley",
+     "intent": {"river": True, "terrain": {"kind": "valley", "relief": "steep", "woodland": True}}},
+    {"id": "t05", "prompt": "a harbour town on the south coast, where a river meets the sea",
+     "intent": {"river": True, "terrain": {"kind": "coastal", "coast": "south"}}},
+    {"id": "t06", "prompt": "a seaside town looking east over the sea, with no river",
+     "intent": {"river": False, "terrain": {"kind": "coastal", "coast": "east"}}},
+]
+GROUPS = {"towns": CASES, "terrain": TERRAIN_CASES, "all": CASES + TERRAIN_CASES}
 
 
 def _near(a: str, b: str, tol: float = 50.0) -> bool:
@@ -116,6 +132,17 @@ def spec_checks(spec: dict, intent: dict) -> dict[str, bool]:
     out["no unrequested grids"] = not stray
     if intent.get("no_grid"):
         out["no grid"] = GRID not in got.values()
+    if "terrain" in intent:
+        want, t = intent["terrain"], spec.get("terrain") or {"kind": "flat"}
+        out["terrain kind"] = t["kind"] == want["kind"]
+        if "relief" in want:
+            out["relief"] = t["kind"] == want["kind"] and t.get("relief", "moderate") == want["relief"]
+        if "high_ground" in want:
+            out["high ground"] = bool(t.get("high_ground")) and _near(t["high_ground"], want["high_ground"])
+        if "coast" in want:
+            out["coast"] = bool(t.get("coast")) and _near(t["coast"], want["coast"])
+        if want.get("woodland"):
+            out["woodland"] = t.get("woodland", "none") != "none"
     return out
 
 
@@ -128,6 +155,17 @@ def intended_spec(final: dict, intent: dict) -> CitySpec:
     if "main_roads" in intent:
         data["main_roads"] = intent["main_roads"]
     data["parks"] = intent.get("parks_min", 0.0)        # parks count only where the description asks for them
+    if "terrain" in intent:
+        want = {k: v for k, v in intent["terrain"].items() if k != "woodland"}
+        t = dict(data.get("terrain") or {})
+        if t.get("kind") != want["kind"]:
+            t.update(high_ground=None, coast=None)
+        t.update(want)
+        data["terrain"] = t
+        if t["kind"] == "coastal" and data["river"].get("flow"):
+            ok = [f for f, a in FLOW.items() if _axis_gap(a, BEARING[t["coast"]]) <= 45]
+            if data["river"]["flow"] not in ok:
+                data["river"]["flow"] = None          # judged against the intended coast, the river runs to the sea
     return CitySpec.model_validate(data)
 
 
@@ -161,6 +199,11 @@ def ideal_spec(case: dict, seed: int = 0) -> dict:
     if "river_width" in it:
         river["width"] = sum(it["river_width"]) / 2
     data["river"] = river
+    if "terrain" in it:
+        t = dict(it["terrain"])
+        if t.pop("woodland", False):
+            t["woodland"] = "wooded"
+        data["terrain"] = t
     return CitySpec.model_validate(data).model_dump(mode="json")
 
 
@@ -282,7 +325,7 @@ async def _main_async(args):
 
     load_dotenv()
     llm = OpenAIStructuredLLM()
-    cases = [c for c in CASES if not args.cases or c["id"] in args.cases][: args.limit or None]
+    cases = [c for c in GROUPS[args.group] if not args.cases or c["id"] in args.cases][: args.limit or None]
     print(f"{len(cases)} descriptions x {len(args.configs)} configs, model {llm.model_name}")
     async with McpTools.stdio(Path(args.workspace)) as tools:
         rows = await run_benchmark(lambda c, k: llm, tools, cases, args.configs, Path(args.out))
@@ -295,18 +338,20 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--configs", nargs="+", default=["full", "planner_only"], choices=list(CONFIGS))
     r.add_argument("--cases", nargs="*")
+    r.add_argument("--group", default="towns", choices=list(GROUPS), help="towns: the 20 town cases; terrain: the 6 terrain cases")
     r.add_argument("--limit", type=int)
     r.add_argument("--out", default="eval/results")
     r.add_argument("--workspace", default="workspace")
     o = sub.add_parser("oracle", help="how often the reference specification meets the intent (no LLM)")
     o.add_argument("--seeds", type=int, default=5)
+    o.add_argument("--group", default="towns", choices=list(GROUPS))
     rep = sub.add_parser("report")
     rep.add_argument("csv", nargs="?", default="eval/results/results.csv")
     args = p.parse_args()
     if args.cmd == "run":
         asyncio.run(_main_async(args))
     elif args.cmd == "oracle":
-        res = oracle(seeds=range(args.seeds))
+        res = oracle(GROUPS[args.group], seeds=range(args.seeds))
         for cid, met in res.items():
             print(f"{cid}: {sum(met)}/{len(met)}")
         total = sum(map(sum, res.values())), sum(map(len, res.values()))
