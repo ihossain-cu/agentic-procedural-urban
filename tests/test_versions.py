@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 # Distribution name -> the major.minor version that requirements.txt pins. urban relies on
-# pba.spec internals (_rand_details, LAYOUTS, PALETTES), so a new minor version may break it.
-COMPATIBLE = {"agentic-procedural-buildings": "0.2", "agentic-procedural-plants": "0.5"}
+# pba.spec internals (_rand_details, LAYOUTS, PALETTES) and pba.typologies, so a new minor version may break it.
+COMPATIBLE = {"agentic-procedural-buildings": "0.3", "agentic-procedural-plants": "0.5"}
 
 
 @pytest.mark.parametrize("dist", sorted(COMPATIBLE))

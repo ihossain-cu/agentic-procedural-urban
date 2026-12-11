@@ -30,16 +30,20 @@ from .vegetation import keys_by_species, poisson_disk, scatter
 
 COLORS = {"marking": "#e8e4d8", "country": "#9fb57f", "water": "#6f9fc4", "street": "#55575a", "main": "#4a4c50",
           "sidewalk": "#b8b2a6", "bank": "#8fae6a", "paving": "#c9bfa8", "yard": "#93a96e",
-          "lawn": "#6f9a4f", "court": "#a7a58a"}
+          "lawn": "#6f9a4f", "court": "#a7a58a", "parking": "#7d7f80"}
 # ground layers, bottom to top, far enough apart not to flicker in distant views: the green bank, the
 # river over it, streets and bridges over the river, then sidewalks a kerb's height above the street and
 # the land behind them
 Z = {"country": 0.0, "bank": 0.05, "water": 0.10, "local": 0.15, "main": 0.18, "sidewalk": 0.25, "land": 0.30}
 
+PARKING_DEPTH = 18.0   # street edge to shop fronts: stalls 5 m, aisle 6 m, stalls 5 m, walk 2 m
+
 USES = {  # lot size (m^2), lot depth and frontage (m), building kinds, setback and side gap (m)
     "centre": dict(target=260, depth=26, frontage=5.5, kinds=("rowhouse", "commercial"), setback=0.3, gap=0.0),
     "mixed": dict(target=420, depth=30, frontage=8.0, kinds=("commercial", "rowhouse"), setback=0.5, gap=0.0),
     "residential": dict(target=480, depth=28, frontage=12.0, kinds=("house",), setback=4.0, gap=1.5),
+    # shopping: a strip mall or plaza behind a parking forecourt (two rows of stalls and an aisle)
+    "retail": dict(target=3600, depth=75, frontage=40.0, kinds=("mall",), setback=PARKING_DEPTH, gap=3.0),
 }
 
 
@@ -56,6 +60,8 @@ class TownSpec:
     bank_mix: dict = field(default_factory=lambda: {"willow": 3, "poplar": 2, "birch": 1})
     garden_mix: dict = field(default_factory=lambda: {"shrub": 3, "birch": 1, "maple": 1, "pine": 1})
     tree_spacing: float = 12.0
+    building_style: str = "classic"           # "typed": houses with porches and garages, townhouse rows (pba typologies)
+    retail_share: float = 0.0                 # of built blocks, given to strip malls and shopping plazas
     seed: int = 0
 
 
@@ -83,10 +89,29 @@ def land_use(plan: StreetPlan, blocks: list[Block], spec: TownSpec, rng: random.
         if all(dist(b.centre, c.centre) > 0.3 * R for c in chosen):
             chosen.append(b)
             use[b.id] = "park"
+    if spec.retail_share > 0:
+        _retail(plan, built, use, spec)
     for b in blocks:
         if b.kind != "built":
             use[b.id] = b.kind                     # plaza, riverside
     return use
+
+
+def _retail(plan: StreetPlan, built: list[Block], use: dict[int, str], spec: TownSpec) -> None:
+    """Large blocks on the main roads, outside the old centre, become shopping: strip malls and plazas.
+    Uses its own random numbers, so the rest of the town is laid out as it would be without them."""
+    R = plan.settings.radius
+    rng = random.Random(spec.seed + 211)
+    cands = [b for b in built if use[b.id] in ("mixed", "residential") and b.area > 3500
+             and 0.3 * R < dist(b.centre, plan.centre) < 0.95 * R]
+    cands.sort(key=lambda b: ("main" not in b.edge_kinds, -b.area, rng.random()))
+    chosen: list[Block] = []
+    for b in cands:
+        if len(chosen) >= max(1, round(spec.retail_share * len(built))):
+            break
+        if all(dist(b.centre, c.centre) > 0.25 * R for c in chosen):
+            chosen.append(b)
+            use[b.id] = "retail"
 
 
 def _rect_bounds(corners):
@@ -171,7 +196,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     catalog_args = {"species": {s: spec.plant_varieties for s in sorted(species)}, "seed": spec.seed}
     raw_plants = plants if plants is not None else plant_meshes(**catalog_args, detail=spec.plant_detail)
     keys = keys_by_species(raw_plants)
-    designs = catalog(random.Random(spec.seed + 7), spec.designs)
+    counts = dict(spec.designs)
+    if spec.retail_share > 0:
+        counts.setdefault("mall", 6)          # appended last, so the other designs are drawn as before
+    designs = catalog(random.Random(spec.seed + 7), counts, spec.building_style)
     bmeshes = {k: building_mesh(s) for k, s in designs.items()}
     local = {k: tuple(m["bbox"][:4]) for k, m in bmeshes.items()}
 
@@ -194,6 +222,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
                 else:
                     one = place_building(lot, u, designs, local, rng)
                     row = [one] if one else []
+                if u == "retail":
+                    for key, pl, corners in row:
+                        ground += _parking(corners, lot.inward)
+                        groups["parking forecourts"] += 1
                 for key, pl, corners in row:
                     instances.append((key, pl))
                     outlines.append((key, corners))
@@ -317,6 +349,27 @@ def _street_trees(plan: StreetPlan, blocks: list[Block], spec: TownSpec, keys, r
     return out
 
 
+def _parking(corners, inward) -> list[dict]:
+    """A paved forecourt between the street and a mall's front, with two rows of stalls marked on it."""
+    c0, c1 = corners[0], corners[1]                   # the building's front edge (left, right)
+    out_n = mul(inward, -1)                           # from the building towards the street
+    depth = PARKING_DEPTH - 0.5
+    pave = [c0, c1, add(c1, mul(out_n, depth)), add(c0, mul(out_n, depth))]
+    out = [{"points": pave, "color": COLORS["parking"], "z": Z["land"] + 0.02, "role": "parking"}]
+    u = unit(heading(c0, c1))
+    w = dist(c0, c1)
+    for row_start in (2.0, 13.0):                     # metres out from the shop fronts: stalls 5 m long
+        k = 1.5
+        while k < w - 1.5:
+            p = add(add(c0, mul(u, k)), mul(out_n, row_start))
+            q = add(p, mul(out_n, 5.0))
+            h = mul(u, 0.06)
+            out.append({"points": [add(p, mul(h, -1)), add(p, h), add(q, h), add(q, mul(h, -1))],
+                        "color": COLORS["marking"], "z": Z["land"] + 0.04, "role": "marking"})
+            k += 2.6
+    return out
+
+
 def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
     xs, ys = zip(*plan.boundary)
     pad = 300.0
@@ -359,7 +412,8 @@ def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
             out.append({"points": b.sidewalk, "color": col, "z": Z["bank" if bank else "sidewalk"],
                         "role": "bank" if bank else "sidewalk"})
         if b.land:
-            col = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"]}.get(u, COLORS["yard"])
+            col = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"],
+                   "retail": COLORS["court"]}.get(u, COLORS["yard"])
             out.append({"points": b.land, "color": col, "z": Z["land"], "role": u})
     return out
 
