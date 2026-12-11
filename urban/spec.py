@@ -76,6 +76,17 @@ class Terrain(BaseModel):
         return self
 
 
+class Materials(BaseModel):
+    style: Literal["flat", "auto", "brick", "stone", "stucco", "timber"] = Field(
+        "flat", description="Surface materials for textured (Eevee / Cycles) renders. flat: plain colours, as in "
+                            "plan views; auto: each building kind its usual materials (terraces brick and slate, "
+                            "houses siding and shingle, shops concrete); brick, stone, stucco or timber (board "
+                            "siding): that wall material on every building but the malls. Plan views and the "
+                            "measurements never show materials.")
+    weathering: Literal["new", "lived_in", "old"] = Field(
+        "lived_in", description="How worn surfaces look: grime at the base of walls, streaks, faded colour.")
+
+
 class CitySpec(BaseModel):
     name: str = Field("town", max_length=60)
     radius: float = Field(420.0, ge=200.0, le=900.0, description="Rough radius of the built-up area (m).")
@@ -88,6 +99,8 @@ class CitySpec(BaseModel):
     parks: float = Field(0.08, ge=0.0, le=0.3, description="Share of built blocks given over to parks.")
     terrain: Terrain = Field(default_factory=Terrain, description="Shape of the ground; flat unless the "
                              "description mentions hills, a hill town or a valley.")
+    materials: Materials = Field(default_factory=Materials, description="Surface materials; flat unless the "
+                                 "description says what the town is built of or asks for textures.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -145,7 +158,8 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
         high_ground=math.radians(BEARING[t.high_ground]) if t.high_ground else None,
         coast=math.radians(BEARING[t.coast]) if t.coast else None,
         woodland=WOODLAND[t.woodland])
-    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain)
+    mats = None if spec.materials.style == "flat" else spec.materials.model_dump()
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats)
 
 
 def direction_of(bearing_rad: float) -> str:

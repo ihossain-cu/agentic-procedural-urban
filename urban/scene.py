@@ -14,6 +14,11 @@ points are [x, y], or with a height at every point when they are [x, y, z] (on t
 "z" is a small layer offset added to each point. Optional keys, all absent on flat ground:
 
     placement "z"   height of the object's base (default 0)
+    placement "tint", "wear"   per-instance colour offset [r, g, b] and extra weathering (textured towns)
+    mesh "uvs"      one [u, v] per face corner, parallel to "faces" (metres; leaf cards 0-1)
+    material "pbr"  a procedural material descriptor (pba.materials): pattern, scale_m, roughness,
+                    metallic, accent, weathering, style; Workbench ignores it and uses "color"
+    ground "pbr"    the same for a ground polygon, whose UVs are its plan x, y in metres
     "terrain"       raw meshes in world coordinates (the ground grid, retaining walls), drawn as they are
                     and left out of the camera framing
 """
@@ -46,6 +51,17 @@ class RenderResult:
     stats: dict
 
 
+def _check_pbr(where, p):
+    from pba.materials import PATTERNS
+
+    if not isinstance(p, dict) or p.get("pattern") not in PATTERNS:
+        raise ValueError(f"{where}: pbr pattern must be one of {list(PATTERNS)}, got {p.get('pattern') if isinstance(p, dict) else p!r}")
+    for k, lo, hi in (("scale_m", 1e-3, 100.0), ("roughness", 0.0, 1.0), ("metallic", 0.0, 1.0), ("weathering", 0.0, 1.0)):
+        v = p.get(k, lo)
+        if not (isinstance(v, (int, float)) and math.isfinite(v) and lo <= v <= hi):
+            raise ValueError(f"{where}: pbr {k} must be a number from {lo} to {hi}, got {v!r}")
+
+
 def _check_mesh(key, m):
     if not REQUIRED <= set(m):
         raise ValueError(f"mesh {key!r} needs verts, faces, face_materials and materials")
@@ -53,6 +69,15 @@ def _check_mesh(key, m):
         raise ValueError(f"mesh {key!r}: one material index per face expected")
     if m["face_materials"] and max(m["face_materials"]) >= len(m["materials"]):
         raise ValueError(f"mesh {key!r}: material index out of range")
+    if "uvs" in m:
+        uvs = m["uvs"]
+        if len(uvs) != len(m["faces"]) or any(len(u) != len(f) for u, f in zip(uvs, m["faces"])):
+            raise ValueError(f"mesh {key!r}: uvs needs one [u, v] per face corner, in the order of faces")
+        if not all(len(c) == 2 and math.isfinite(c[0]) and math.isfinite(c[1]) for u in uvs for c in u):
+            raise ValueError(f"mesh {key!r}: a uv is not a pair of numbers")
+    for mat in m["materials"]:
+        if "pbr" in mat:
+            _check_pbr(f"mesh {key!r} material {mat.get('role')!r}", mat["pbr"])
 
 
 def scene_payload(meshes: dict[str, dict], instances: list[tuple[str, dict]], ground: list[dict] | None = None,
@@ -71,9 +96,15 @@ def scene_payload(meshes: dict[str, dict], instances: list[tuple[str, dict]], gr
             raise ValueError(f"ground polygon {g.get('role', '')!r}: points must all be [x, y] or all be [x, y, z]")
         if dims == {3} and not all(math.isfinite(c) for p in pts for c in p):
             raise ValueError(f"ground polygon {g.get('role', '')!r}: a point height is not a number")
+        if "pbr" in g:
+            _check_pbr(f"ground polygon {g.get('role', '')!r}", g["pbr"])
     for k, p in instances:
         if "z" in p and not math.isfinite(p["z"]):
             raise ValueError(f"instance of {k!r}: placement z is not a number")
+        if "tint" in p and not (len(p["tint"]) == 3 and all(math.isfinite(c) and abs(c) <= 0.5 for c in p["tint"])):
+            raise ValueError(f"instance of {k!r}: placement tint must be three numbers from -0.5 to 0.5")
+        if "wear" in p and not (math.isfinite(p["wear"]) and abs(p["wear"]) <= 1):
+            raise ValueError(f"instance of {k!r}: placement wear must be a number from -1 to 1")
     for n, m in enumerate(terrain or []):
         _check_mesh(f"terrain {n}", m)
     used = {k for k, _ in instances}

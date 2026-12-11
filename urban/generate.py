@@ -23,6 +23,7 @@ from .blocks import Block, find_blocks
 from .designs import catalog
 from .geom2d import Polygon, add, centroid, dist, heading, mul, point_in_polygon, polyline_buffer, signed_area, unit
 from .lots import Lot, fit_rect, split_lots
+from .materials import design_finish, instance_variation, texture_ground, texture_terrain
 from .meshes import building_mesh, plant_meshes
 from .streets import WIDTH, StreetPlan, StreetSettings, grow_streets
 from .terrain import BLOCK_FLAT, FLOODPLAIN, SEA, TerrainSettings, TownGround
@@ -64,6 +65,7 @@ class TownSpec:
     tree_spacing: float = 12.0
     retail_share: float = 0.04                # of built blocks, given to strip malls and shopping plazas
     terrain: TerrainSettings | None = None    # None: flat ground, exactly as before terrain existed
+    materials: dict | None = None             # {"style", "weathering"} (urban.materials); None: flat colours
     seed: int = 0
 
 
@@ -196,12 +198,16 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
 
     species = set(spec.street_species) | {spec.main_species} | set(spec.park_mix) | set(spec.bank_mix) | set(spec.garden_mix)
     catalog_args = {"species": {s: spec.plant_varieties for s in sorted(species)}, "seed": spec.seed}
+    if spec.materials:
+        catalog_args["textured"] = True
     raw_plants = plants if plants is not None else plant_meshes(**catalog_args, detail=spec.plant_detail)
     keys = keys_by_species(raw_plants)
     counts = dict(spec.designs)
     if spec.retail_share > 0:
         counts.setdefault("mall", 6)          # appended last, so the other designs are drawn as before
     designs = catalog(random.Random(spec.seed + 7), counts)
+    if spec.materials:
+        designs = _with_finishes(designs, spec.materials, random.Random(spec.seed + 13))
     bmeshes = {k: building_mesh(s) for k, s in designs.items()}
     local = {k: tuple(m["bbox"][:4]) for k, m in bmeshes.items()}
 
@@ -281,6 +287,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         instances += wood
         groups["woodland trees"] = len(wood)
 
+    if spec.materials:                                # after every rng draw above, so the layout is unchanged
+        vrng = random.Random(spec.seed + 17)
+        for _, p in instances:
+            p.update(instance_variation(vrng))
     meshes = {**bmeshes, **raw_plants}
     used = {k for k, _ in instances}
     xs, ys = zip(*plan.boundary)
@@ -301,10 +311,25 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras, spec.terrain.kind == "coastal")
         stats["terrain"] = tstats
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
+    if spec.materials:
+        texture_ground(ground, spec.materials["weathering"])
+        texture_terrain(terrain_meshes, spec.materials["weathering"])
+        stats["materials"] = dict(spec.materials)
     town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines,
                 terrain=terrain_meshes, heightfield=hf)
     town.plant_catalog = catalog_args if plants is None else None    # stand-in plants cannot be rebuilt
     return town, {"plan": plan, "blocks": blocks, "use": use, "lots": all_lots}
+
+
+def _with_finishes(designs: dict, materials: dict, rng: random.Random) -> dict:
+    """Every building design with a pba finish chosen for its kind and the town's style."""
+    from pba.spec import BuildingSpec
+
+    out = {}
+    for key, s in designs.items():
+        f = design_finish(key.rsplit("_", 1)[0], materials["style"], materials["weathering"], rng)
+        out[key] = BuildingSpec.model_validate({**s.model_dump(mode="json"), "finish": f})
+    return out
 
 
 def with_plant_detail(town: Town, detail: str) -> Town:
