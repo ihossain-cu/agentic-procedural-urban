@@ -256,10 +256,68 @@ The critic prompt now describes these measurements and how to act on each note. 
 Limitations, stated plainly:
 
 - **Tall walls.** Most walls are low (90th percentile 3–7 m), but a few reach 20 m. They appear where a lot on high ground borders a road dropping to a bridge, or where back-to-back lots face streets at different heights. Stepped terraces would break these up.
-- **The shore is left empty.** Coastal towns stop at the town edge, often 30–100 m short of the shore. There is no waterfront street, quay or harbour yet.
+- **The shore is left empty by default.** Coastal towns stop at the town edge, often 30–100 m short of the shore, unless they have a waterfront (see Waterfronts below).
 - **The notes judge the coarse shape only.** They check whether the centre is high, where the hill top and sea lie, whether there is a valley and how much relief there is. They don't judge whether the town *looks* like a hill town from the street, and the critic's terrain strategies are barely exercised: on the six terrain descriptions the planner alone already met the intent (see the benchmark below).
 - **Plants have no seasons, age or new species yet.** The habitat only re-weights existing species. With woodland on, the aerial camera frames the woods as well, so the town looks smaller in the frame.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
+
+## Waterfronts
+
+A coastal town can now reach the water (`urban/waterfront.py`). Without a waterfront its streets stop at the 1 m contour. Blocks are only the land that streets enclose, so the last row of streets never closes, and the town ends 30–100 m short of the sea. `CitySpec.waterfront.kind` changes that:
+
+- **none** (the default): as before. Coastal, hill and valley towns made before waterfronts existed are identical, byte for byte (`tests/test_waterfront.py` checks recorded hashes for six terrain towns).
+- **quay:** a harbour street along the shore with a paved quay 10 m wide between it and the water. A vertical stone quay wall with a coping runs down below the sea floor, and the sea floor in front of it is dredged to −3 m.
+- **promenade:** a seafront street with a 6 m walk, a low sea wall and a sand beach below it.
+- **harbour:** for now the same as quay. A basin with a breakwater and jetties comes next.
+
+![The same coastal town with no waterfront, a quay and a promenade](docs/waterfront_plans.png)
+
+*Seed 0, sea to the south, moderate relief. Top: no waterfront (the town stops about 120 m from the water). Middle: quay. Bottom: promenade with its beach. Plan views, drawn without Blender.*
+
+**How it is built.**
+
+- **Shoreline.** The sea-level contour of the natural ground, smoothed, with the river mouth bridged over (scikit-image `find_contours`, already installed with the buildings project). It is cut to the town edge.
+- **Harbour street.** A main road parallel to the shoreline, inland by the quay's width. It joins the street graph right after the ground is made, before anything else grows.
+- **Main roads** heading for the sea turn straight down to it once they are within 35 m, so they meet it squarely, not at a glancing angle.
+- **Side streets** may end on it in a T-junction. Nothing is built on its sea side.
+- **River banks.** Where a river reaches the sea, a street runs along each bank from the harbour street to the first main road, so the land by the river mouth is divided into blocks instead of one large riverside park.
+- **Trimming.** Once the town has grown, the harbour street is cut back to the last street that meets it, so it does not run on along an empty shore.
+- **Heights.** The harbour street's junctions are held at least 2 m above the sea when the streets are graded. The quay is flat across at the street's height.
+
+Kind is the only thing the planner picks. Every number (quay width, street height, wall depth, beach width) is a table in `urban/waterfront.py`.
+
+**Measured on six coastal towns** (seeds 0–5, sea to the south, moderate relief, real plants):
+
+| | no waterfront | quay | promenade |
+|---|---|---|---|
+| Distance from the shoreline in town to the nearest lot (median per town) | 48–123 m | 32–46 m | 42–46 m |
+| Lots | 136–172 | 139–216 | 166–216 |
+| Harbour street (after trimming) | – | 0.51–0.81 km | 0.48–0.79 km |
+| Quay or walk height above the sea | – | 2.0–4.2 m | 2.0–5.5 m |
+| Wall mesh faces | – | 92–148 | 80–144 |
+| Layout time, stand-in plants (best of 3, median over seeds) | 0.47 s | 0.63 s | 0.69 s |
+| Generation with real plants | 1.03–1.64 s | 1.04–1.88 s | 1.09–1.80 s |
+
+The extra layout time comes from the larger town: more streets, blocks and lots near the sea. The walls add 80–148 faces and the ground mesh is unchanged in size, so the face count moves only with the number of buildings and plants.
+
+```bash
+python -m urban.generate --seeds 0 --terrain coastal --coast south --waterfront quay --plan quay.png
+python -m urban.generate --seeds 0 --terrain coastal --coast south --waterfront promenade --plan seafront.png
+```
+
+In a city specification: `CitySpec(terrain=Terrain(kind="coastal", coast="south"), waterfront=Waterfront(kind="quay"))`. Validation refuses a waterfront on a town that is not coastal and says how to fix it. The planner prompt maps "harbour" and "port" to harbour, "quay", "docks" and "wharf" to quay, and "seafront", "promenade", "esplanade" and "beach" to promenade. The critic prompt tells it to set a waterfront when a coastal town stops short of the sea.
+
+**Scene format and materials.** No new keys. The quay and the sea wall are one more world-space raw mesh in `terrain` (`source.kind` `quay_wall` or `sea_wall`, roles `wall` and `coping`), and the walk is ground polygons with role `quay` or `promenade`. The beach is a third material, `sand`, on the ground grid. It is listed only when it is used, so other towns' ground meshes are unchanged. With textured materials, the new roles map to the existing stone, paving and concrete patterns, so the Blender scripts needed no change. Workbench and plan views use the flat colours.
+
+Limitations, stated plainly:
+
+- **Not rendered yet.** Blender is not installed in the container where this was built. The geometry is checked by tests (vertical wall faces facing the sea, founded below the dredged floor, ground under the quay), and the figures above are plan views.
+- **Bridges are still plain.** The harbour street crosses the river mouth as a street quad on two raised ends. Decks, parapets, piers and arches are the next step.
+- **On steep coasts the quay is high.** The harbour street follows the ground, so with steep relief the quay stands up to 11 m above the sea, with a wall of about 15 m.
+- **The layout is redrawn.** The harbour street's side streets draw from the same random sequence, so a coastal town with a waterfront is a different draw of the same town, not today's town with a quay added. On average it has more lots (172 against 128 over six seeds with stand-in plants), but one seed in six came out smaller.
+- **The shore beyond the town is left natural.** The harbour street stops at the last street that meets it.
+- **No measurement or note yet.** The critic sees the quay in the plan view, but no measurement reports how much of the shore the town reaches. That comes with the benchmark step.
+- **A bias at junctions** (found while building this, not fixed here): when the streets are graded, every junction's target height is raised to the river's water level at the nearest point of the river plus 1.2 m, however far away the junction is. In one coastal town (seed 5) this lifted junctions about 400 m from the river by up to 5 m. Harbour-street junctions are exempt. Fixing it for every street would change the recorded terrain towns, so it is left for a separate change.
 
 ## Materials and textures
 
@@ -459,6 +517,7 @@ urban/blocks.py        blocks as faces of the street graph; sidewalks and builda
 urban/district.py      street networks and blocks only: command line and plan view
 urban/lots.py          lots: recursive splitting with street frontage; fitting footprints
 urban/terrain.py       heightfield (noise, erosion, river valley, moisture) and the town fitted onto it
+urban/waterfront.py    coastal waterfronts: shoreline, harbour street, quay or promenade, quay and sea walls
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
@@ -478,6 +537,7 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts; waterfront streets and quays.
+- **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts.
+- **Waterfronts (step 1 done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, and quay and sea walls. Next: bridges with decks, parapets and arches; a harbour basin with a breakwater and jetties; measurements, notes and benchmark descriptions for the waterfront.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.

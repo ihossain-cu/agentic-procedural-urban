@@ -21,7 +21,8 @@ from pathlib import Path
 
 from .blocks import Block, find_blocks
 from .designs import catalog
-from .geom2d import Polygon, add, centroid, dist, heading, mul, point_in_polygon, polyline_buffer, signed_area, unit
+from .geom2d import (Polygon, add, centroid, dist, heading, mul, point_in_polygon, polyline_buffer, segment_intersection,
+                     signed_area, unit)
 from .lots import Lot, fit_rect, split_lots
 from .materials import design_finish, instance_variation, texture_ground, texture_terrain
 from .meshes import building_mesh, plant_meshes
@@ -66,6 +67,7 @@ class TownSpec:
     retail_share: float = 0.04                # of built blocks, given to strip malls and shopping plazas
     terrain: TerrainSettings | None = None    # None: flat ground, exactly as before terrain existed
     materials: dict | None = None             # {"style", "weathering"} (urban.materials); None: flat colours
+    waterfront: object = None                 # urban.waterfront.WaterfrontSettings (coastal only); None: none
     seed: int = 0
 
 
@@ -192,7 +194,12 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     if st.seed != spec.seed:
         st = StreetSettings(**{**st.__dict__, "seed": spec.seed})
     rng = random.Random(spec.seed + 101)
-    plan = grow_streets(st) if spec.terrain is None else grow_streets(st, spec.terrain, spec.seed)
+    if spec.waterfront is not None:
+        plan = grow_streets(st, spec.terrain, spec.seed, waterfront=spec.waterfront)
+    elif spec.terrain is None:
+        plan = grow_streets(st)
+    else:
+        plan = grow_streets(st, spec.terrain, spec.seed)
     blocks = find_blocks(plan)
     use = land_use(plan, blocks, spec, rng)
 
@@ -214,6 +221,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     instances, outlines, footprints = [], [], []
     tg = _fit_streets(plan, spec) if spec.terrain is not None else None
     ground = _ground(plan, blocks, use) if tg is None else _ground_on_terrain(plan, blocks, use, tg)
+    quay = _quay(plan, tg, ground) if plan.waterfront is not None else []
     site, slope_at = _habitat(tg, spec) if tg is not None else (None, None)
     # by the water the bank trees, on the drier valley sides away from it the woodland species as well
     BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + WOOD_MIX.get(k, 0) for k in {**spec.bank_mix, **WOOD_MIX}}
@@ -310,6 +318,8 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         plants_on = [p for k, p in instances if k not in designs]
         terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras, spec.terrain.kind == "coastal")
         stats["terrain"] = tstats
+        if plan.waterfront is not None:
+            stats["waterfront"] = _finish_waterfront(plan, tg, quay, terrain_meshes, hf)
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
     if spec.materials:
         texture_ground(ground, spec.materials["weathering"])
@@ -488,6 +498,16 @@ def _fit_streets(plan: StreetPlan, spec: TownSpec) -> TownGround:
 
     hf, river, d_river = plan.terrain or natural_terrain(plan, spec.terrain, country_extent(plan.boundary), spec.seed)
     tg = TownGround(hf, river, d_river, plan.graph)
+    wf = plan.waterfront
+    if wf is not None:                                  # the harbour street stands clear of the sea
+        from .geom2d import point_segment_distance
+        from .terrain import SEA
+        from .waterfront import QUAY_TOP
+        g = plan.graph
+        for n in g.adj:
+            p = g.nodes[n]
+            if min(point_segment_distance(p, a, b) for a, b in zip(wf.street, wf.street[1:])) < 0.6:
+                tg.floors[n] = SEA + QUAY_TOP
     tg.grade_streets(spec.terrain.grade_weight)
     if plan.river:
         tg.exclude.append(_wide_river(plan))
@@ -655,6 +675,61 @@ def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: Tow
     return out
 
 
+def _quay(plan: StreetPlan, tg: TownGround, ground: list[dict]) -> list:
+    """The quay (or promenade walk) between the harbour street and the water, as ground polygons at the
+    street's height, except across the river mouth (the bridge). The sea floor in front of a quay wall is
+    dredged; in front of a promenade the beach keeps its natural shape. Returns the apron pieces."""
+    from .waterfront import COLORS as WF_COLORS
+    from .waterfront import DREDGE_BACK, DREDGE_OUT, apron, strip
+
+    wf = plan.waterfront
+    lay = wf.settings.layout
+    river = polyline_buffer(plan.river, plan.settings.river_width / 2 + BANK + 4.0) if plan.river else None
+
+    def skip(quad):
+        if river is None:
+            return False
+        if any(point_in_polygon(p[0], p[1], river) for p in quad):
+            return True
+        return any(segment_intersection(quad[i], quad[(i + 1) % 4], a, b)
+                   for i in range(4) for a, b in zip(plan.river, plan.river[1:]))
+
+    pieces = apron(wf, tg.street_z, skip)
+    for _, quad, zs in pieces:
+        ground.append(_poly3(quad, zs, WF_COLORS[lay["role"]], Z["sidewalk"], lay["role"], tg))
+    floor = lay["floor"] if lay["floor"] is not None else math.inf
+    tg.cuts.append((strip(wf, DREDGE_BACK, DREDGE_OUT), floor))
+    return pieces
+
+
+def _finish_waterfront(plan: StreetPlan, tg: TownGround, pieces, meshes: list, hf) -> dict:
+    """The quay or sea wall mesh, sand on a promenade's beach, and statistics."""
+    import numpy as np
+
+    from .terrain import SEA, _rasterise
+    from .waterfront import BEACH_WIDTH, strip, walls
+
+    wf = plan.waterfront
+    lay = wf.settings.layout
+    wall = walls(wf, pieces, tg.hf, Z["sidewalk"])
+    if wall:
+        meshes.append(wall)
+    if lay["floor"] is None:                            # the beach below a promenade is sand
+        beach = (_rasterise([strip(wf, 0.0, BEACH_WIDTH)], hf) > 0) & (hf.h > SEA - 1.5)
+        if beach.any():
+            ground_mesh = next(m for m in meshes if (m.get("source") or {}).get("kind") == "terrain")
+            meshes[meshes.index(ground_mesh)] = hf.to_mesh(roles=np.where(beach, 2, 0))
+    L = sum(dist(wf.edge[k], wf.edge[k + 1]) for k, _, _ in pieces)
+    tops = [z for _, _, zs in pieces for z in zs]
+    return {
+        "kind": wf.settings.kind,
+        "harbour_street_km": plan.stats.get("harbour_street_km", 0.0),
+        "quay_m" if lay["floor"] is not None else "promenade_m": round(L),
+        "quay_top_m": [round(min(tops), 2), round(max(tops), 2)] if tops else None,
+        "wall_faces": len(wall["faces"]) if wall else 0,
+    }
+
+
 def _sidewalk_strips(ring: Polygon, width: float, tg: TownGround) -> list[dict]:
     """A block's sidewalk as one strip per edge (plus a corner piece at each vertex), each at the height of
     the street beside it."""
@@ -802,6 +877,8 @@ def main() -> None:
     p.add_argument("--woodland", type=float, default=0.0, help="share of the countryside under woods (0-0.6)")
     p.add_argument("--plain-species", action="store_true", help="plant mixes not adjusted to moisture and slope")
     p.add_argument("--relief", choices=["gentle", "moderate", "steep"], default="moderate")
+    p.add_argument("--waterfront", choices=["none", "promenade", "quay", "harbour"], default="none",
+                   help="coastal: a harbour street along the shore, with a quay or a promenade")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
@@ -817,7 +894,9 @@ def main() -> None:
             spec_streets = StreetSettings(radius=args.radius, river=not args.no_river, river_angle=terrain.coast)
         else:
             spec_streets = StreetSettings(radius=args.radius, river=not args.no_river)
-        spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain)
+        from .waterfront import WaterfrontSettings
+        wf = None if args.waterfront == "none" else WaterfrontSettings(kind=args.waterfront)
+        spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain, waterfront=wf)
         town, _ = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
@@ -825,6 +904,8 @@ def main() -> None:
               f"{s['instances']} objects, {s['faces_in_scene']:,} faces | land use {s['land_use']}")
         if "terrain" in s:
             print(f"   terrain: {s['faces_terrain']:,} faces | {s['terrain']}")
+        if "waterfront" in s:
+            print(f"   waterfront: {s['waterfront']}")
         if args.plan:
             out = Path(args.plan)
             if out.suffix != ".png":

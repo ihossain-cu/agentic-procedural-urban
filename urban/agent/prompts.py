@@ -33,6 +33,9 @@ How description words map to the specification:
   "wooded", "forested", "in the woods" -> woodland wooded; "a few woods", "copses" -> woodland some;
   otherwise woodland none;
   "gently sloping", "low hills" -> relief gentle; "steep", "mountain", "rugged" -> relief steep; else moderate
+- waterfront (coastal towns only; leave it none otherwise or when the description does not say how the town
+  meets the sea): "harbour", "port", "fishing harbour" -> kind harbour; "quay", "quayside", "docks",
+  "wharf" -> kind quay; "seafront", "promenade", "esplanade", "beach", "resort" -> kind promenade
 - materials (only for textured renders; plan views and measurements never show them; leave style flat
   unless the description says what the town is built of or asks for textures or realism):
   "brick town", "red-brick" -> style brick; "stone village", "granite", "limestone" -> stone;
@@ -44,7 +47,8 @@ different direction. Keep the default for anything the description does not ment
 
 CRITIC = """You are reviewing a generated town against the description it was made from. You see the plan
 view (north up; grey streets, beige paving in the centre, green gardens and parks, blue river, striped grey
-parking forecourts in front of malls; on hilly ground, shading and 5 m contour lines, and the sea in blue), the current
+parking forecourts in front of malls; on hilly ground, shading and 5 m contour lines, and the sea in blue, with a
+light stone quay or sandy promenade along the shore when the town has a waterfront), the current
 specification, measurements per district, and NOTES that list measured differences from the specification.
 
 Decide whether the town now fits the description. If it does not, return a revised specification.
@@ -60,6 +64,8 @@ Revision strategies, in order of preference:
   terrain.relief or bring the river closer to the centre (river.distance_from_centre); the sea in the wrong
   place: correct terrain.coast; streets that come out too steep or too few on a hillside: lower
   terrain.relief
+- a coastal town that stops short of the sea, or a harbour, quay or seafront the description asks for that
+  is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore)
 - never change materials to fix the plan: they do not show in the plan view or the measurements
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not

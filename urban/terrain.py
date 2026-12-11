@@ -30,7 +30,7 @@ from .geom2d import Point, Polygon, dist, point_in_polygon, signed_area
 
 RELIEF = {"gentle": 8.0, "moderate": 20.0, "steep": 45.0}    # height range across the town (m)
 KINDS = ("rolling", "hill_town", "valley", "coastal")
-COLORS = {"country": "#9fb57f", "bank": "#8fae6a", "wall": "#9a9184", "water": "#6f9fc4"}
+COLORS = {"country": "#9fb57f", "bank": "#8fae6a", "wall": "#9a9184", "water": "#6f9fc4", "sand": "#d8c99a"}
 
 WALL_MIN = 0.3          # smallest height step that gets a retaining wall (m)
 BLOCK_FLAT = 1.2        # a block whose lot terraces differ by less than this becomes one terrace (m)
@@ -119,7 +119,7 @@ class Heightfield:
 
     def to_mesh(self, roles: np.ndarray | None = None, colors: dict | None = None) -> dict:
         """The grid as a raw mesh (quads, +z up). roles[j, i] picks the material of the quad whose lower
-        left corner is (i, j): 0 country, 1 bank."""
+        left corner is (i, j): 0 country, 1 bank, 2 sand (listed only when used)."""
         colors = {**COLORS, **(colors or {})}
         ny, nx = self.h.shape
         X, Y = self.grid()
@@ -132,7 +132,8 @@ class Heightfield:
         y0, y1 = float(Y.min()), float(Y.max())
         return {
             "verts": verts.tolist(), "faces": faces.tolist(), "face_materials": fm.tolist(),
-            "materials": [{"role": "country", "color": colors["country"]}, {"role": "bank", "color": colors["bank"]}],
+            "materials": [{"role": "country", "color": colors["country"]}, {"role": "bank", "color": colors["bank"]}]
+                         + ([{"role": "sand", "color": colors["sand"]}] if fm.size and fm.max() >= 2 else []),
             "bbox": [x0, x1, y0, y1, float(self.h.min()), float(self.h.max())],
             "radius": max(abs(x0), abs(x1), abs(y0), abs(y1)),
             "source": {"generator": "urban", "kind": "terrain"},
@@ -374,6 +375,9 @@ class TownGround:
     terraces: list = field(default_factory=list)       # (block id, polygon, base z, ...) for walls
     walls: list = field(default_factory=list)          # quads of 4 [x, y, z]
     exclude: list = field(default_factory=list)        # polygons where the ground keeps its carved shape
+    floors: dict = field(default_factory=dict)         # junction -> lowest height it may take (a harbour street)
+    cuts: list = field(default_factory=list)           # (polygon, floor): ground kept at or below the natural
+                                                       # ground and floor there, even beside a town surface
 
     # --- streets
     def grade_streets(self, weight: float) -> None:
@@ -386,11 +390,23 @@ class TownGround:
         index = {n: k for k, n in enumerate(nodes)}
         pts = np.array([g.nodes[n] for n in nodes])
         t = self.hf.sample(pts[:, 0], pts[:, 1])
+        ground = t.copy()
         if self.river is not None:                        # bridge ends stand on the bank, not in the channel
             w = self.river.water_at(pts[:, 0], pts[:, 1]) + FLOODPLAIN
             t = np.maximum(t, w)
         rows, cols, vals = [], [], []
         diag = np.ones(len(nodes))
+        if self.floors:                                   # held firmly at or above their floor, on their own
+            near = None                                   # ground (the bank rule above only near the river)
+            if self.d_river is not None:
+                d = Heightfield(self.hf.x0, self.hf.y0, self.hf.cell, self.d_river)
+                near = d.sample(pts[:, 0], pts[:, 1]) < self.river.half + 30.0
+            for n, f in self.floors.items():
+                if n in index:
+                    k = index[n]
+                    base = t[k] if near is not None and near[k] else ground[k]
+                    t[k] = max(base, f) * 20.0
+                    diag[k] = 20.0
         for (a, b) in g.kind:
             if a not in index or b not in index:
                 continue
@@ -568,4 +584,7 @@ class TownGround:
             for dj in (0, 1):
                 for di in (0, 1):
                     np.minimum.at(h, (j + dj, i + di), cap)
+        for poly, floor in self.cuts:                           # e.g. the sea in front of a quay wall
+            m = _rasterise([poly], hf) > 0
+            h = np.where(m, np.minimum(h, np.minimum(hf.h, floor)), h)
         return Heightfield(hf.x0, hf.y0, hf.cell, h)
