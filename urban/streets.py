@@ -241,6 +241,7 @@ class StreetPlan:
     sectors: list[dict]                     # {"from", "to" (angles), "regularity", "orientation"}
     settings: StreetSettings
     stats: dict = field(default_factory=dict)
+    terrain: tuple | None = None            # (Heightfield, River, distance to river) the streets grew on
 
     def regularity_at(self, p: Point) -> float:
         return regularity_at(self, p)
@@ -258,15 +259,23 @@ def _boundary(rng: random.Random, centre: Point, R: float, n: int = 48) -> Polyg
 
 
 def _wander(rng: random.Random, start: Point, ang: float, step: float, stop, turn_sd: float, max_steps: int = 200,
-            river: list[Point] | None = None, clear: float = 30.0):
+            river: list[Point] | None = None, clear: float = 30.0, hf=None, max_grade: float = 0.07, blocked=None):
     """A road that keeps its general direction but bends: a smoothed random walk of the heading.
     Near a river it either crosses it squarely (a bridge) or keeps away from the bank; it never runs
-    along the water."""
+    along the water. On terrain (hf) it bends up to about 60 degrees off its direction to stay under
+    max_grade, as roads climb a hillside; it ends where `blocked` (the sea) begins."""
     pts, p, h, drift = [start], start, ang, 0.0
     for _ in range(max_steps):
         drift = 0.7 * drift + rng.gauss(0, turn_sd)
         h += drift
         h = ang + max(-0.4, min(0.4, h - ang))     # keep the general direction: roads to different places
+        if hf is not None:
+            ahead = lambda a_: (p[0] + step * math.cos(a_), p[1] + step * math.sin(a_))
+            if hf.grade(p, ahead(h)) > max_grade:
+                cands = [ang + 0.1 * k for k in range(-11, 12)]
+                ok = [c for c in cands if hf.grade(p, ahead(c)) <= max_grade]
+                h = min(ok, key=lambda c: abs(c - h)) if ok else min(cands, key=lambda c: hf.grade(p, ahead(c)))
+                drift = 0.0
         if river:
             i = min(range(len(river) - 1), key=lambda k: point_segment_distance(p, river[k], river[k + 1]))
             d = point_segment_distance(p, river[i], river[i + 1])
@@ -280,6 +289,8 @@ def _wander(rng: random.Random, start: Point, ang: float, step: float, stop, tur
                     h = toward if angle_diff(toward, ang) < math.radians(80) else flow + side * math.pi / 2
                     ang, drift = h, 0.0              # the road's direction after the bridge (or the bank)
         p = (p[0] + step * math.cos(h), p[1] + step * math.sin(h))
+        if blocked is not None and blocked(p):
+            break
         pts.append(p)
         if stop(p):
             break
@@ -399,7 +410,10 @@ def _spacing(plan: StreetPlan, p: Point) -> float:
     return base_spacing(plan, p) * character_scale(regularity_at(plan, p))
 
 
-def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
+def grow_streets(settings: StreetSettings | None = None, terrain=None, terrain_seed: int = 0) -> StreetPlan:
+    """Grow the town's streets. With terrain (urban.terrain.TerrainSettings) the ground is made first, from
+    the same centre, edge and river, and streets steer to keep their grades low; coastal towns stop at the
+    shore. Without it nothing differs from a flat town."""
     st = settings or StreetSettings()
     rng = random.Random(st.seed)
     R = st.radius
@@ -410,8 +424,21 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
     river = _river(rng, centre, R, st.river_angle, st.river_offset) if st.river else None
     river_poly = polyline_buffer(river, st.river_width / 2) if river else None
 
+    hf, tset, sea, aware = None, None, None, False
+    if terrain is not None:
+        from .terrain import SHORE, country_extent, natural_terrain
+        stub = StreetPlan(g, centre, boundary, river, river_poly, [], st)
+        tset = natural_terrain(stub, terrain, country_extent(boundary), terrain_seed)
+        hf = tset[0]
+        aware = terrain.slope_aware
+        if terrain.kind == "coastal":
+            sea = lambda p: hf(*p) < SHORE
+
     def outside(p):
-        return not point_in_polygon(p[0], p[1], boundary)
+        return not point_in_polygon(p[0], p[1], boundary) or (sea is not None and sea(p))
+
+    def too_steep(p, q):
+        return aware and hf.grade(p, q) > terrain.hard_grade
 
     def crosses_river(p, q):
         return near_river(river, p, q, st.river_width / 2 + 4.0)
@@ -425,7 +452,10 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
     mains = []
     for a in angles:
         pts = _wander(rng, centre, a, 40.0, lambda p: dist(p, centre) > 1.15 * R and outside(p), turn_sd=0.06,
-                      river=river, clear=st.river_width / 2 + 15)
+                      river=river, clear=st.river_width / 2 + 15, hf=hf if aware else None,
+                      max_grade=terrain.max_main_grade if aware else 0.07, blocked=sea)
+        if len(pts) < 2:
+            continue
         g.add_polyline(pts, "main")
         mains.append(pts)
 
@@ -460,11 +490,17 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
         sec = min(free, key=lambda s_: angle_diff(bearing, mid(s_)) - 0.6 * span(s_) * room(s_))
         sec["regularity"] = reg
         taken.add(id(sec))
-    plan = StreetPlan(g, centre, boundary, river, river_poly, sectors, st)
+    plan = StreetPlan(g, centre, boundary, river, river_poly, sectors, st, terrain=tset)
 
     # planned districts are laid out at once: a grid of streets across the district, aligned with its road
+    # (on a slope, with the contours instead: the closely spaced streets run level, the others climb)
     for sec in sectors:
         if sec["regularity"] > 0.8:
+            if aware:
+                m = add(centre, mul(unit(mid(sec)), R * (st.core_radius + 1) / 2))
+                down = hf.downhill(m)
+                if hf.grade(m, add(m, mul(unit(down), 30.0))) > 0.03:
+                    sec["orientation"] = down + math.pi / 2
             _lay_grid(plan, sec, rng, outside, crosses_river)
 
     # growth: proposals spread outwards from the centre (a priority queue ordered by distance)
@@ -510,6 +546,19 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
             ang += rng.gauss(0, math.radians(4 + 22 * (1 - reg)))
         length = sp * rng.uniform(1 - 0.4 * (1 - reg), 1 + 0.4 * (1 - reg))
         q = (p[0] + length * math.cos(ang), p[1] + length * math.sin(ang))
+        if aware and hf.grade(p, q) > terrain.max_grade:
+            if reg > 0.6:                                             # grids keep their direction
+                if hf.grade(p, q) > terrain.hard_grade:
+                    continue
+            else:                                                     # organic streets turn along the slope
+                for d in (15, -15, 30, -30, 45, -45, 60, -60):
+                    a2 = ang + math.radians(d)
+                    q2 = (p[0] + length * math.cos(a2), p[1] + length * math.sin(a2))
+                    if hf.grade(p, q2) <= terrain.max_grade:
+                        ang, q = a2, q2
+                        break
+                else:
+                    continue
 
         if outside(q) or crosses_river(p, q):
             continue
@@ -539,6 +588,8 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
                 continue
         if connects and crosses_river(p, end):
             continue
+        if connects and too_steep(p, end):
+            continue
         chain = g.add_street(p, end, "local")
         added += 1
         tip = chain[-1]
@@ -557,7 +608,7 @@ def grow_streets(settings: StreetSettings | None = None) -> StreetPlan:
                 propose(tip, h + side * off, depth + 1)
 
     removed = g.prune_dead_ends()
-    cuts = infill(plan, rng)
+    cuts = infill(plan, rng, too_steep=too_steep if aware else None)
     plan.stats = {"main_roads": n_main, "streets_added": added, "dead_ends_removed": removed, "infill_streets": cuts,
                   "edges": g.edge_count(), "junctions": sum(1 for n in list(g.adj) if g.degree(n) >= 3),
                   "length_km": round(g.length() / 1000, 2), "main_km": round(g.length("main") / 1000, 2),
@@ -612,7 +663,7 @@ def _cut(poly: Polygon, a: Point, d: Point):
     return add(a, mul(d, s0)), add(a, mul(d, s1)), i0, i1
 
 
-def infill(plan: StreetPlan, rng: random.Random, rounds: int = 6, max_block_width: float = 95.0) -> int:
+def infill(plan: StreetPlan, rng: random.Random, rounds: int = 6, max_block_width: float = 95.0, too_steep=None) -> int:
     """Split blocks that are too big for their district with a new street across the middle, the way
     large plots get divided as a town densifies. Organic districts cut at uneven angles and positions,
     planned ones follow their grid."""
@@ -662,7 +713,7 @@ def infill(plan: StreetPlan, rng: random.Random, rounds: int = 6, max_block_widt
                 x = angle_diff(cut_ang, heading(e0, e1))
                 if min(x, math.pi - x) < math.radians(40):
                     ok = False
-            if not ok or dist(p, q) < 0.5 * sp:
+            if not ok or dist(p, q) < 0.5 * sp or (too_steep is not None and too_steep(p, q)):
                 continue
             p = min((poly[i0], poly[(i0 + 1) % len(poly)], p), key=lambda v: dist(v, p) if v is p else dist(v, p) + 0.12 * sp)
             q = min((poly[i1], poly[(i1 + 1) % len(poly)], q), key=lambda v: dist(v, q) if v is q else dist(v, q) + 0.12 * sp)
