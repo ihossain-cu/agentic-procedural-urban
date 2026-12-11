@@ -4,8 +4,11 @@
         --scene scene.json --out-dir out/ --views aerial,top --resolution 1600 [--engine WORKBENCH] [--save-blend x.blend]
 
 scene.json: {"meshes": {key: raw mesh}, "instances": [{"key", "placement"}], "ground": [polygons],
-             "cameras": {"street": {"location": [x, y, z], "target": [x, y, z], "lens": 24}}}  (cameras optional)
-Every mesh is written once; instances are linked duplicates. Writes the renders and stats.json.
+             "cameras": {"street": {"location": [x, y, z], "target": [x, y, z], "lens": 24}},  (optional)
+             "terrain": [raw mesh in world coordinates]}                                   (optional)
+Every mesh is written once; instances are linked duplicates. Ground points are [x, y] (flat, at the
+polygon's "z") or [x, y, z] (on terrain; "z" is then an offset); placement "z" is the base height
+(default 0). Writes the renders and stats.json.
 """
 
 import argparse
@@ -80,6 +83,7 @@ def local_bbox(data):
 
 
 def placed_bbox(box, pl):
+    """Plan extent, top and base height of an instance."""
     x0, x1, y0, y1, _, z1 = box
     sc = pl.get("scale", 1.0)
     a = math.radians(pl.get("rotation_deg", 0.0))
@@ -87,7 +91,8 @@ def placed_bbox(box, pl):
     px, py = pl.get("x", 0.0), pl.get("y", 0.0)
     pts = [(px + sc * (ca * x - sa * y), py + sc * (sa * x + ca * y)) for x in (x0, x1) for y in (y0, y1)]
     xs, ys = zip(*pts)
-    return min(xs), max(xs), min(ys), max(ys), z1 * sc
+    pz = pl.get("z", 0.0)
+    return min(xs), max(xs), min(ys), max(ys), pz + z1 * sc, pz
 
 
 def add_ground(polys, mats, coll):
@@ -101,7 +106,8 @@ def add_ground(polys, mats, coll):
             index[key] = len(mat_list)
             mat_list.append(mats.get(*key))
         base = len(verts)
-        verts += [(x, y, poly.get("z", 0.0)) for x, y in poly["points"]]
+        dz = poly.get("z", 0.0)
+        verts += [(p[0], p[1], (p[2] if len(p) > 2 else 0.0) + dz) for p in poly["points"]]
         faces.append(tuple(range(base, base + len(poly["points"]))))
         fmat.append(index[key])
     mesh = bpy.data.meshes.new("ground")
@@ -115,9 +121,20 @@ def add_ground(polys, mats, coll):
     return min(xs), max(xs), min(ys), max(ys)
 
 
+def add_terrain(meshes, mats, coll):
+    """Raw meshes in world coordinates (the ground grid, retaining walls), one object each."""
+    for n, data in enumerate(meshes or []):
+        mesh = make_mesh(f"terrain_{n}", data, mats)
+        if (data.get("source") or {}).get("kind") == "terrain":       # the ground grid: smooth shading
+            mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+            mesh.update()
+        coll.objects.link(bpy.data.objects.new(f"terrain_{n}", mesh))
+
+
 def make_camera(bounds, view, custom=None):
-    x0, x1, y0, y1, top = bounds
-    center = Vector(((x0 + x1) / 2, (y0 + y1) / 2, top / 2))
+    x0, x1, y0, y1, top, base = bounds
+    center = Vector(((x0 + x1) / 2, (y0 + y1) / 2, (top + base) / 2))
+    top_h = top - base                                # height of the objects above their lowest base
     cam_data = bpy.data.cameras.new(f"cam_{view}")
     cam = bpy.data.objects.new(f"cam_{view}", cam_data)
     bpy.context.scene.collection.objects.link(cam)
@@ -128,7 +145,7 @@ def make_camera(bounds, view, custom=None):
     elif view == "aerial":
         az, el = math.radians(30), math.radians(40)
         cam_data.lens = 50.0
-        radius = math.sqrt(((x1 - x0) / 2) ** 2 + ((y1 - y0) / 2) ** 2 + (top / 2) ** 2)
+        radius = math.sqrt(((x1 - x0) / 2) ** 2 + ((y1 - y0) / 2) ** 2 + (top_h / 2) ** 2)
         dist = radius / math.sin(cam_data.angle / 2) * 1.02
         direction = Vector((math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
         cam.location = center + direction * dist
@@ -146,7 +163,7 @@ def make_camera(bounds, view, custom=None):
         cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
     else:
         raise ValueError(f"unknown view {view!r}")
-    cam_data.clip_end = max(2000.0, 3 * (x1 - x0 + y1 - y0 + top))
+    cam_data.clip_end = max(2000.0, 3 * (x1 - x0 + y1 - y0 + top_h))
     if view == "top":
         cam_data.clip_start = 1.0
     return cam
@@ -207,25 +224,28 @@ def main():
     boxes = {k: local_bbox(d) for k, d in spec["meshes"].items()}
     nfaces = {k: len(d["faces"]) for k, d in spec["meshes"].items()}
 
-    bounds = [math.inf, -math.inf, math.inf, -math.inf, 0.0]
+    bounds = [math.inf, -math.inf, math.inf, -math.inf, -math.inf, math.inf]
     ground = add_ground(spec.get("ground") or [], mats, coll)   # framing follows the objects, not the countryside
+    add_terrain(spec.get("terrain"), mats, coll)
     faces = 0
     for n, inst in enumerate(spec["instances"]):
         pl = inst.get("placement") or {}
         obj = bpy.data.objects.new(f"o{n}", meshes[inst["key"]])
-        obj.location = (pl.get("x", 0.0), pl.get("y", 0.0), 0.0)
+        obj.location = (pl.get("x", 0.0), pl.get("y", 0.0), pl.get("z", 0.0))
         obj.rotation_euler = (0.0, 0.0, math.radians(pl.get("rotation_deg", 0.0)))
         sc = pl.get("scale", 1.0)
         obj.scale = (sc, sc, sc)
         coll.objects.link(obj)
         b = placed_bbox(boxes[inst["key"]], pl)
         bounds = [min(bounds[0], b[0]), max(bounds[1], b[1]), min(bounds[2], b[2]), max(bounds[3], b[3]),
-                  max(bounds[4], b[4])]
+                  max(bounds[4], b[4]), min(bounds[5], b[5])]
         faces += nfaces[inst["key"]]
-    if not spec["instances"] and ground:
-        bounds[:4] = list(ground)
+    if not spec["instances"]:
+        bounds[4:] = [0.0, 0.0]
+        if ground:
+            bounds[:4] = list(ground)
     pad = 0.06 * max(bounds[1] - bounds[0], bounds[3] - bounds[2])
-    bounds = [bounds[0] - pad, bounds[1] + pad, bounds[2] - pad, bounds[3] + pad, bounds[4]]
+    bounds = [bounds[0] - pad, bounds[1] + pad, bounds[2] - pad, bounds[3] + pad, bounds[4], bounds[5]]  # flat: base 0
     t_build = time.time() - t0
 
     setup_render(scene, args.engine, args.resolution)
@@ -253,7 +273,8 @@ def main():
             "renders": renders, "instances": len(spec["instances"]), "unique_meshes": len(meshes),
             "ground_polygons": len(spec.get("ground") or []), "objects": len(coll.objects),
             "faces_in_scene": faces, "materials": len(mats.cache),
-            "extent_m": [round(bounds[1] - bounds[0], 1), round(bounds[3] - bounds[2], 1), round(bounds[4], 1)],
+            "extent_m": [round(bounds[1] - bounds[0], 1), round(bounds[3] - bounds[2], 1), round(bounds[4] - bounds[5], 1)],
+            "terrain_meshes": len(spec.get("terrain") or []),
             "build_seconds": round(t_build, 2), "render_seconds": round(t_render, 2),
             "blender_version": bpy.app.version_string,
         }, fh, indent=2)

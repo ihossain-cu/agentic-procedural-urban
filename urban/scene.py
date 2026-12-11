@@ -5,15 +5,23 @@ A scene is plain JSON, so any renderer or engine can read it:
     {"meshes":    {"<key>": raw mesh, ...},                       # see urban.meshes
      "instances": [{"key": "<key>", "placement": {"x", "y", "rotation_deg", "scale"}}, ...],
      "ground":    [{"points": [[x, y], ...], "color": "#rrggbb", "z": 0.0, "role": "street"}, ...],
-     "cameras":   {"street": {"location": [x, y, z], "target": [x, y, z]}}}       # optional
+     "cameras":   {"street": {"location": [x, y, z], "target": [x, y, z]}},       # optional
+     "terrain":   [raw mesh, ...]}                                                # optional
 
 Instances with the same key share one mesh in Blender (linked duplicates), so a town of thousands of
-objects stays light. Ground polygons are flat: streets, sidewalks, lawns, paths.
+objects stays light. Ground polygons are streets, sidewalks, lawns, paths: flat at height "z" when their
+points are [x, y], or with a height at every point when they are [x, y, z] (on terrain), in which case
+"z" is a small layer offset added to each point. Optional keys, all absent on flat ground:
+
+    placement "z"   height of the object's base (default 0)
+    "terrain"       raw meshes in world coordinates (the ground grid, retaining walls), drawn as they are
+                    and left out of the camera framing
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -38,28 +46,46 @@ class RenderResult:
     stats: dict
 
 
+def _check_mesh(key, m):
+    if not REQUIRED <= set(m):
+        raise ValueError(f"mesh {key!r} needs verts, faces, face_materials and materials")
+    if len(m["face_materials"]) != len(m["faces"]):
+        raise ValueError(f"mesh {key!r}: one material index per face expected")
+    if m["face_materials"] and max(m["face_materials"]) >= len(m["materials"]):
+        raise ValueError(f"mesh {key!r}: material index out of range")
+
+
 def scene_payload(meshes: dict[str, dict], instances: list[tuple[str, dict]], ground: list[dict] | None = None,
-                  cameras: dict | None = None) -> dict:
+                  cameras: dict | None = None, terrain: list[dict] | None = None) -> dict:
     missing = {k for k, _ in instances} - set(meshes)
     if missing:
         raise ValueError(f"instances refer to unknown mesh keys: {sorted(missing)[:5]}")
     for key, m in meshes.items():
-        if not REQUIRED <= set(m):
-            raise ValueError(f"mesh {key!r} needs verts, faces, face_materials and materials")
-        if len(m["face_materials"]) != len(m["faces"]):
-            raise ValueError(f"mesh {key!r}: one material index per face expected")
-        if m["face_materials"] and max(m["face_materials"]) >= len(m["materials"]):
-            raise ValueError(f"mesh {key!r}: material index out of range")
+        _check_mesh(key, m)
     for g in ground or []:
-        if len(g.get("points", [])) < 3 or "color" not in g:
+        pts = g.get("points", [])
+        if len(pts) < 3 or "color" not in g:
             raise ValueError("ground polygons need at least 3 points and a color")
+        dims = {len(p) for p in pts}
+        if len(dims) != 1 or dims - {2, 3}:
+            raise ValueError(f"ground polygon {g.get('role', '')!r}: points must all be [x, y] or all be [x, y, z]")
+        if dims == {3} and not all(math.isfinite(c) for p in pts for c in p):
+            raise ValueError(f"ground polygon {g.get('role', '')!r}: a point height is not a number")
+    for k, p in instances:
+        if "z" in p and not math.isfinite(p["z"]):
+            raise ValueError(f"instance of {k!r}: placement z is not a number")
+    for n, m in enumerate(terrain or []):
+        _check_mesh(f"terrain {n}", m)
     used = {k for k, _ in instances}
-    return {
+    out = {
         "meshes": {k: m for k, m in meshes.items() if k in used},   # unused meshes are not sent to Blender
         "instances": [{"key": k, "placement": dict(p)} for k, p in instances],
         "ground": list(ground or []),
         "cameras": dict(cameras or {}),
     }
+    if terrain:
+        out["terrain"] = list(terrain)
+    return out
 
 
 def blender_executable() -> str:

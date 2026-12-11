@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from .generate import TownSpec
 from .streets import StreetSettings
+from .terrain import RELIEF, TerrainSettings
 
 Direction = Literal["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
 Character = Literal["old_town", "suburb", "planned_grid"]
@@ -43,6 +44,26 @@ class River(BaseModel):
                                         "old centre, as a fraction of the town radius.")
 
 
+class Terrain(BaseModel):
+    kind: Literal["flat", "rolling", "hill_town", "valley"] = Field(
+        "flat", description="flat: level ground; rolling: low hills all round; hill_town: the town on a hill, "
+                            "its top at high_ground; valley: the river runs along the bottom of a valley and the "
+                            "land rises on both sides (needs a river).")
+    relief: Literal["gentle", "moderate", "steep"] = Field(
+        "moderate", description="How hilly: height range across the town of about 8 m (gentle), 20 m (moderate) "
+                                "or 45 m (steep). Ignored when kind is flat.")
+    high_ground: Optional[Direction] = Field(
+        None, description="hill_town only: where the hill top lies, seen from the town centre; null puts it on "
+                          "the old centre.")
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.high_ground is not None and self.kind != "hill_town":
+            raise ValueError(f"high_ground is only used when kind is hill_town; set it to null or set kind to hill_town "
+                             f"(kind is {self.kind})")
+        return self
+
+
 class CitySpec(BaseModel):
     name: str = Field("town", max_length=60)
     radius: float = Field(420.0, ge=200.0, le=900.0, description="Rough radius of the built-up area (m).")
@@ -53,6 +74,8 @@ class CitySpec(BaseModel):
     river: River = Field(default_factory=River)
     block_size: Literal["small", "medium", "large"] = Field("medium", description="Typical spacing of streets.")
     parks: float = Field(0.08, ge=0.0, le=0.3, description="Share of built blocks given over to parks.")
+    terrain: Terrain = Field(default_factory=Terrain, description="Shape of the ground; flat unless the "
+                             "description mentions hills, a hill town or a valley.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -61,6 +84,9 @@ class CitySpec(BaseModel):
         dup = {d for d in dirs if dirs.count(d) > 1}
         if dup:
             raise ValueError(f"each direction may have only one district; repeated: {sorted(dup)}")
+        if self.terrain.kind == "valley" and not self.river.present:
+            raise ValueError("terrain.kind valley needs a river along the valley floor; set river.present true, "
+                             "or choose terrain.kind rolling")
         return self
 
 
@@ -88,7 +114,11 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     )
     # districts that were not asked for are organic (old town or suburb): a grid appears only where asked
     st.district_regularity = (REGULARITY["old_town"], REGULARITY["suburb"])
-    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed)
+    t = spec.terrain
+    terrain = None if t.kind == "flat" else TerrainSettings(
+        kind=t.kind, relief=RELIEF[t.relief],
+        high_ground=math.radians(BEARING[t.high_ground]) if t.high_ground else None)
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain)
 
 
 def direction_of(bearing_rad: float) -> str:

@@ -25,6 +25,7 @@ from .geom2d import Polygon, add, centroid, dist, heading, mul, point_in_polygon
 from .lots import Lot, fit_rect, split_lots
 from .meshes import building_mesh, plant_meshes
 from .streets import WIDTH, StreetPlan, StreetSettings, grow_streets
+from .terrain import BLOCK_FLAT, FLOODPLAIN, TerrainSettings, TownGround
 from .town import Town
 from .vegetation import keys_by_species, poisson_disk, scatter
 
@@ -62,6 +63,7 @@ class TownSpec:
     garden_mix: dict = field(default_factory=lambda: {"shrub": 3, "birch": 1, "maple": 1, "pine": 1})
     tree_spacing: float = 12.0
     retail_share: float = 0.04                # of built blocks, given to strip malls and shopping plazas
+    terrain: TerrainSettings | None = None    # None: flat ground, exactly as before terrain existed
     seed: int = 0
 
 
@@ -204,7 +206,8 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     local = {k: tuple(m["bbox"][:4]) for k, m in bmeshes.items()}
 
     instances, outlines, footprints = [], [], []
-    ground = _ground(plan, blocks, use)
+    tg = _fit_streets(plan, spec) if spec.terrain is not None else None
+    ground = _ground(plan, blocks, use) if tg is None else _ground_on_terrain(plan, blocks, use, tg)
     groups: Counter = Counter()
     all_lots: list[Lot] = []
 
@@ -214,9 +217,14 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
             r = USES[u]
             lots = split_lots(b.land, r["target"] * rng.uniform(0.85, 1.2), rng, max_depth=r["depth"],
                               min_frontage=r["frontage"], block=b.id)
+            lot_z = _lot_heights(lots, tg) if tg is not None else {}
             for lot in lots:
                 lot.use = u
                 all_lots.append(lot)
+                z = lot_z.get(id(lot))
+                if z is not None:
+                    ground.append(_poly3(lot.poly, [z] * len(lot.poly), _LAND.get(u, COLORS["yard"]), Z["land"], u, tg))
+                    tg.add_terrace(lot.poly, lambda p, z=z: z, b.id, Z["land"])
                 if u in ("centre", "mixed") and not (lot.area > 1400 and rng.random() < 0.4):
                     row = place_terrace(lot, u, designs, local, rng)
                 else:
@@ -224,9 +232,11 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
                     row = [one] if one else []
                 if u == "retail":
                     for key, pl, corners in row:
-                        ground += _parking(corners, lot.inward)
+                        ground += _parking(corners, lot.inward, z)
                         groups["parking forecourts"] += 1
                 for key, pl, corners in row:
+                    if z is not None:
+                        pl["z"] = round(z, 2)
                     instances.append((key, pl))
                     outlines.append((key, corners))
                     footprints.append((key, _rect_bounds(corners)))
@@ -244,6 +254,8 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
             near = [(p["x"] - 2.5, p["x"] + 2.5, p["y"] - 2.5, p["y"] + 2.5) for _, p in trees]
             shrubs = scatter(b.land, {"shrub": 1}, keys, rng, 4.0, avoid=near, margin=1.0, scale=(0.7, 1.2),
                              max_points=int(math.sqrt(b.area)))
+            if tg is not None:
+                _park(b, tg, ground)
             instances += trees + shrubs
             groups["park trees"] += len(trees)
             groups["park shrubs"] += len(shrubs)
@@ -274,7 +286,14 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         "extent_m": [round(extent[1] - extent[0]), round(extent[3] - extent[2])],
     }
     cameras = _cameras(plan)
-    town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines)
+    terrain_meshes, hf = [], None
+    if tg is not None:
+        plants_on = [p for k, p in instances if k not in designs]
+        terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras)
+        stats["terrain"] = tstats
+        stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
+    town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines,
+                terrain=terrain_meshes, heightfield=hf)
     town.plant_catalog = catalog_args if plants is None else None    # stand-in plants cannot be rebuilt
     return town, {"plan": plan, "blocks": blocks, "use": use, "lots": all_lots}
 
@@ -349,8 +368,14 @@ def _street_trees(plan: StreetPlan, blocks: list[Block], spec: TownSpec, keys, r
     return out
 
 
-def _parking(corners, inward) -> list[dict]:
-    """A paved forecourt between the street and a mall's front, with two rows of stalls marked on it."""
+def _parking(corners, inward, z: float | None = None) -> list[dict]:
+    """A paved forecourt between the street and a mall's front, with two rows of stalls marked on it.
+    On terrain (z given) it lies on the lot's terrace."""
+    if z is not None:
+        out = _parking(corners, inward)
+        for poly in out:
+            poly["points"] = [[p[0], p[1], round(z, 3)] for p in poly["points"]]
+        return out
     c0, c1 = corners[0], corners[1]                   # the building's front edge (left, right)
     out_n = mul(inward, -1)                           # from the building towards the street
     depth = PARKING_DEPTH - 0.5
@@ -418,6 +443,229 @@ def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- terrain (only when TownSpec.terrain is set)
+
+_LAND = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"], "retail": COLORS["court"]}
+COUNTRY_PAD = 300.0
+
+
+def _country_extent(plan: StreetPlan):
+    xs, ys = zip(*plan.boundary)
+    return (min(xs) - COUNTRY_PAD, max(xs) + COUNTRY_PAD, min(ys) - COUNTRY_PAD, max(ys) + COUNTRY_PAD)
+
+
+def _fit_streets(plan: StreetPlan, spec: TownSpec) -> TownGround:
+    """Natural ground, river valley and graded junctions."""
+    from .terrain import natural_terrain
+
+    hf, river, d_river = natural_terrain(plan, spec.terrain, _country_extent(plan), spec.seed)
+    tg = TownGround(hf, river, d_river, plan.graph)
+    tg.grade_streets(spec.terrain.grade_weight)
+    if plan.river:
+        tg.exclude.append(_wide_river(plan))
+    return tg
+
+
+def _poly3(points, zs, color, offset, role, tg: TownGround | None, surface: bool = True) -> dict:
+    """A ground polygon with a base height at each point; `offset` is its layer above that base."""
+    pts = [[round(p[0], 3), round(p[1], 3), round(z, 3)] for p, z in zip(points, zs)]
+    if surface and tg is not None:
+        tg.surfaces.append(pts)
+    return {"points": pts, "color": color, "z": offset, "role": role}
+
+
+def _lot_heights(lots: list[Lot], tg: TownGround) -> dict[int, float]:
+    """Each lot is a flat terrace at the height of the street in front of it; a block whose lots differ by
+    less than BLOCK_FLAT becomes one terrace at their mean."""
+    z = {}
+    for lot in lots:
+        p = mul(add(*lot.front), 0.5) if lot.front else centroid(lot.poly)
+        z[id(lot)] = tg.street_z(p)
+    if z and max(z.values()) - min(z.values()) < BLOCK_FLAT:
+        m = sum(z.values()) / len(z)
+        z = {k: m for k in z}
+    return z
+
+
+def _park(b: Block, tg: TownGround, ground: list) -> None:
+    """A park is one tilted plane fitted to the streets around it."""
+    from .terrain import plane_fit
+
+    pts = [(p[0], p[1], tg.street_z(p)) for p in b.land]
+    a, bb, c = plane_fit(pts)
+    plane = lambda p: a * p[0] + bb * p[1] + c
+    ground.append(_poly3(b.land, [plane(p) for p in b.land], COLORS["lawn"], Z["land"], "park", tg))
+    tg.add_terrace(b.land, plane, b.id, Z["land"])
+
+
+def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: TownGround) -> list[dict]:
+    """The ground polygons of _ground, each with a height at every point: water, graded streets, centre
+    lines, junctions, sidewalk strips and plazas. Lots and parks are added as terraces while they are laid
+    out; the countryside and river banks are the terrain mesh."""
+    from .terrain import plane_fit
+
+    out = []
+    g = plan.graph
+    if plan.river_polygon and tg.river is not None:          # green banks on the floodplain, the water below
+        n = len(plan.river)
+        wz = tg.river.water_at(*zip(*plan.river))
+        half = plan.settings.river_width / 2
+        wl, wr = plan.river_polygon[:n], plan.river_polygon[n:][::-1]
+        outer = polyline_buffer(plan.river, half + BANK)
+        bl, br = outer[:n], outer[n:][::-1]
+        strips = ((wl, wr, COLORS["water"], "water", Z["water"], 0.0),     # the water, bank to bank
+                  (bl, wl, COLORS["bank"], "bank", Z["bank"], FLOODPLAIN),  # a green strip on each floodplain
+                  (wr, br, COLORS["bank"], "bank", Z["bank"], FLOODPLAIN))
+        for left, right, color, role, dz, rise in strips:
+            for k in range(n - 1):
+                quad = [left[k], right[k], right[k + 1], left[k + 1]]
+                zq = [wz[k] + rise, wz[k] + rise, wz[k + 1] + rise, wz[k + 1] + rise]
+                if signed_area(quad) < 0:
+                    quad, zq = quad[::-1], zq[::-1]
+                out.append(_poly3(quad, zq, color, dz, role, tg, surface=False))
+    for (a, b), kind in g.kind.items():
+        p, q = g.nodes[a], g.nodes[b]
+        u = unit(heading(p, q))
+        n = mul((-u[1], u[0]), WIDTH[kind] / 2)
+        quad = [add(p, mul(n, -1)), add(q, mul(n, -1)), add(q, n), add(p, n)]
+        za, zb = tg.node_z[a], tg.node_z[b]
+        out.append(_poly3(quad, [za, zb, zb, za], COLORS["main" if kind == "main" else "street"], Z[kind], kind, tg))
+    for (a, b), kind in g.kind.items():
+        p, q = g.nodes[a], g.nodes[b]
+        L = dist(p, q)
+        u = unit(heading(p, q))
+        w = mul((-u[1], u[0]), 0.08)
+        t = WIDTH[kind] / 2 + 3.0
+        while t + 3.0 < L - WIDTH[kind] / 2 - 3.0:
+            s0, s1 = add(p, mul(u, t)), add(p, mul(u, t + 3.0))
+            z0, z1 = tg.edge_z(a, b, s0), tg.edge_z(a, b, s1)
+            out.append(_poly3([add(s0, mul(w, -1)), add(s1, mul(w, -1)), add(s1, w), add(s0, w)], [z0, z1, z1, z0],
+                              COLORS["marking"], Z[kind] + 0.025, "marking", tg, surface=False))
+            t += 9.0
+    for v, nbrs in g.adj.items():
+        if len(nbrs) < 2:
+            continue
+        kinds = [g.kind[g.key(v, w)] for w in nbrs]
+        r = max(WIDTH[k] for k in kinds) / 2
+        k = "main" if "main" in kinds else "local"
+        c = g.nodes[v]
+        disc = [add(c, mul(unit(2 * math.pi * i / 10), r)) for i in range(10)]
+        out.append(_poly3(disc, [tg.node_z[v]] * 10, COLORS["main" if k == "main" else "street"], Z[k] + 0.01, k, tg))
+    for b in blocks:
+        u = use[b.id]
+        if not b.sidewalk:
+            continue
+        if u == "riverside":                    # left to the ground mesh: natural ground and the valley side
+            continue
+        if u == "plaza":
+            pa, pb, pc = plane_fit([(p[0], p[1], tg.street_z(p)) for p in b.sidewalk])
+            out.append(_poly3(b.sidewalk, [pa * p[0] + pb * p[1] + pc for p in b.sidewalk], COLORS["paving"],
+                              Z["sidewalk"], "sidewalk", tg))
+            continue
+        out += _sidewalk_strips(b.sidewalk, 3.5, tg)
+    return out
+
+
+def _sidewalk_strips(ring: Polygon, width: float, tg: TownGround) -> list[dict]:
+    """A block's sidewalk as one strip per edge (plus a corner piece at each vertex), each at the height of
+    the street beside it."""
+    if signed_area(ring) < 0:
+        ring = ring[::-1]
+    out = []
+    n = len(ring)
+    inner = []
+    for i in range(n):
+        a, b = ring[i], ring[(i + 1) % n]
+        L = dist(a, b)
+        if L < 1e-6:
+            inner.append(None)
+            continue
+        m = mul((-(b[1] - a[1]) / L, (b[0] - a[0]) / L), width)      # inward for a counter-clockwise ring
+        inner.append((add(a, m), add(b, m)))
+    for i in range(n):
+        if inner[i] is None:
+            continue
+        a, b = ring[i], ring[(i + 1) % n]
+        ia, ib = inner[i]
+        k = max(1, int(math.ceil(dist(a, b) / SIDEWALK_PIECE)))   # one block edge can run past several streets
+        for j in range(k):
+            t0, t1 = j / k, (j + 1) / k
+            quad = [_lerp(a, b, t0), _lerp(a, b, t1), _lerp(ia, ib, t1), _lerp(ia, ib, t0)]
+            zq = [tg.street_z(p) for p in quad[:2]]
+            out.append(_poly3(quad, zq + zq[::-1], COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+        prev = inner[i - 1]
+        if prev is not None and dist(prev[1], inner[i][0]) > 0.05:
+            tri = [a, inner[i][0], prev[1]] if signed_area([a, inner[i][0], prev[1]]) > 0 else [a, prev[1], inner[i][0]]
+            out.append(_poly3(tri, [tg.street_z(a)] * 3, COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+    return out
+
+
+BANK = 9.0                 # width of the green bank strip each side of the water, on the floodplain (m)
+SIDEWALK_PIECE = 8.0       # sidewalk strips are cut into pieces this long, each at the street's height beside it
+
+
+def _lerp(p, q, t):
+    return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+
+
+STANDING = ("sidewalk", "centre", "mixed", "residential", "retail", "park")   # surfaces plants stand on
+
+
+def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants: list[dict], cameras: dict):
+    """Walls, the conformed ground mesh, the height of every plant (on the town surface under it, else on
+    the ground mesh), camera height and statistics."""
+    import numpy as np
+
+    from .terrain import plane_fit
+
+    tg.build_walls(Z["sidewalk"])
+    hf = tg.conform()
+    cell = 20.0
+    buckets: dict = {}
+    for g in ground:
+        if g["role"] not in STANDING:
+            continue
+        poly = [(p[0], p[1]) for p in g["points"]]
+        xs, ys = zip(*poly)
+        item = (poly, plane_fit(g["points"]))
+        for i in range(int(math.floor(min(xs) / cell)), int(math.floor(max(xs) / cell)) + 1):
+            for j in range(int(math.floor(min(ys) / cell)), int(math.floor(max(ys) / cell)) + 1):
+                buckets.setdefault((i, j), []).append(item)
+    for pl in plants:
+        x, y = pl["x"], pl["y"]
+        under = [a * x + b * y + c for poly, (a, b, c) in buckets.get((math.floor(x / cell), math.floor(y / cell)), [])
+                 if point_in_polygon(x, y, poly)]
+        pl["z"] = round(max(under) if under else hf(x, y), 2)
+    meshes = [hf.to_mesh()]
+    walls = tg.walls_mesh()
+    if walls:
+        meshes.append(walls)
+    cam = cameras.get("street")
+    if cam:
+        zc = tg.street_z(tuple(cam["location"][:2]))
+        cam["location"][2] = round(cam["location"][2] + zc, 2)
+        cam["target"][2] = round(cam["target"][2] + tg.street_z(tuple(cam["target"][:2])), 2)
+    grades = tg.grades()
+    from .terrain import _rasterise
+    inside = _rasterise([plan.boundary], tg.hf) > 0
+    nat = tg.hf.h[inside]
+    heights = tg.wall_heights()
+    cut = [abs(tg.node_z[n] - tg.hf(*plan.graph.nodes[n])) for n in tg.node_z]
+    stats = {
+        "relief_m": round(float(np.percentile(nat, 99) - np.percentile(nat, 1)), 1),
+        "centre_above_mean_m": round(tg.hf(*plan.centre) - float(nat.mean()), 1),
+        "street_grade_median": round(float(np.median(grades)), 3),
+        "street_grade_p90": round(float(np.percentile(grades, 90)), 3),
+        "streets_over_10pct": round(float((grades > 0.10).mean()), 3),
+        "streets_over_15pct": round(float((grades > 0.15).mean()), 3),
+        "junction_cut_fill_max_m": round(max(cut), 2) if cut else 0.0,
+        "walls": len(tg.walls),
+        "wall_max_m": round(max(heights), 2) if heights else 0.0,
+        "grid_cells": list(hf.shape),
+    }
+    return meshes, hf, stats
+
+
 def _cameras(plan: StreetPlan) -> dict:
     """Eye level on a main road coming into town, looking towards the centre."""
     g = plan.graph
@@ -451,18 +699,25 @@ def main() -> None:
     p.add_argument("--engine", default="WORKBENCH", choices=["WORKBENCH", "EEVEE", "CYCLES"])
     p.add_argument("--detail", choices=["lowpoly", "full"], default="lowpoly",
                    help="plant detail: full has about 8x the faces (high-detail renders)")
+    p.add_argument("--terrain", choices=["flat", "rolling", "hill_town", "valley"], default="flat",
+                   help="ground shape (flat: as before terrain existed)")
+    p.add_argument("--relief", choices=["gentle", "moderate", "steep"], default="moderate")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
+    from .terrain import RELIEF
     for seed in args.seeds:
         t0 = time.time()
+        terrain = None if args.terrain == "flat" else TerrainSettings(kind=args.terrain, relief=RELIEF[args.relief])
         spec = TownSpec(streets=StreetSettings(radius=args.radius, river=not args.no_river), seed=seed,
-                        plant_detail=args.detail)
+                        plant_detail=args.detail, terrain=terrain)
         town, _ = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
               f"({s['building_designs']} designs), {s['plants']} plants, {s['lots']} lots, "
               f"{s['instances']} objects, {s['faces_in_scene']:,} faces | land use {s['land_use']}")
+        if "terrain" in s:
+            print(f"   terrain: {s['faces_terrain']:,} faces | {s['terrain']}")
         if args.plan:
             out = Path(args.plan)
             if out.suffix != ".png":
@@ -472,7 +727,8 @@ def main() -> None:
             from .scene import render_scene
             t1 = time.time()
             res = render_scene(town.scene(), Path(args.workspace), views=tuple(args.views), resolution=args.resolution,
-                               engine=args.engine, run_id=f"generated_{seed}", save_blend=args.save_blend)
+                               engine=args.engine, run_id=f"generated_{seed}" + ("" if terrain is None else f"_{args.terrain}"),
+                               save_blend=args.save_blend)
             st = res.stats
             print(f"   Blender: {st['unique_meshes']} meshes, {st['objects']} objects, build {st['build_seconds']} s, "
                   f"render {st['render_seconds']} s, total {time.time() - t1:.1f} s")

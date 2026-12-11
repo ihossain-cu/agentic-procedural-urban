@@ -20,7 +20,7 @@ The goal is a city hierarchy (city plan → districts → blocks and parcels →
 
 **One mesh format for everything** (`urban/meshes.py`). Each object is a plain mesh: vertices, faces, a material per face and the material colours, in metres, base at the origin. Buildings come from the buildings project's pure-Python geometry, plants from the plants project's export module. The urban project needs neither generator's Blender code, and any other generator that produces this format can join a scene.
 
-**One scene, shared meshes** (`urban/scene.py`, `blender/build_scene.py`). A scene is plain JSON: meshes, instances (key, position, rotation, scale), flat ground polygons (streets, sidewalks, lawns, paths) and optional cameras. Blender writes each mesh once and places every instance as a linked duplicate, so a town of thousands of objects stays light. Views: aerial, top-down, and eye level from the street.
+**One scene, shared meshes** (`urban/scene.py`, `blender/build_scene.py`). A scene is plain JSON: meshes, instances (key, position, rotation, scale), ground polygons (streets, sidewalks, lawns, paths) and optional cameras. On terrain, instances and ground points also carry heights, and the ground mesh and retaining walls come as world-space meshes (see Terrain). Blender writes each mesh once and places every instance as a linked duplicate, so a town of thousands of objects stays light. Views: aerial, top-down, and eye level from the street.
 
 **Planting** (`urban/vegetation.py`):
 - **Street trees:** rows on the sidewalks, one species per street as in most cities, evenly spaced and clear of the junctions.
@@ -83,6 +83,76 @@ python -m urban.generate --seeds 0 3 5 6 --plan docs/     # plan views
 python -m urban.generate --seeds 6 --render --detail full --resolution 2400   # high-detail render
 python -m urban.generate --seeds 6 --render                # aerial, top-down and street-level renders in Blender
 ```
+
+## Terrain
+
+Towns can stand on hills or in a valley instead of on flat ground (`urban/terrain.py`). The default is still flat, and a flat town's scene is identical, byte for byte, to what it was before terrain existed (`tests/test_terrain.py` checks recorded hashes for six towns).
+
+![A hill town and a valley town, plan views with hillshade and 5 m contours](docs/terrain_plans.png)
+
+*Left: hill town (seed 6), with the old centre 11 m above the town's average. Right: valley town (seed 0), where the land rises about 23 m from the river to the ridges. Plan views with hillshade and 5 m contours, drawn without Blender.*
+
+| Aerial (hill town, seed 6) | Street level |
+|---|---|
+| ![Aerial render of a hill town](docs/terrain_aerial.png) | ![Street-level render, a street climbing into town](docs/terrain_street.png) |
+
+*Blender 5.0 renders (Workbench) of the hill town: the ground mesh under the town, the river in its valley, and a main road climbing into the centre.*
+
+**How the ground is made.** A heightfield on a 6 m grid. It starts as a broad shape for each kind, plus value-noise fBm and a few passes of thermal erosion, and is scaled so the town spans the asked-for relief:
+
+- **rolling:** noise only.
+- **hill_town:** a dome on the old centre, or towards `high_ground`.
+- **valley:** land rising from the river to ridges beyond the town edge.
+
+The river carves its own valley: a channel under the water, a flat floodplain 1.2 m above it, then the valley side. The water surface follows the ground along the river, smoothed, and never rises downstream.
+
+**How the town sits on it.** Towns on slopes are built in level pieces, and so is this one:
+
+- **Streets** are straight grades between junctions. Junction heights come from a sparse least-squares fit that stays close to the ground and keeps grades low.
+- **Sidewalks** are cut into 8 m pieces, each a kerb above the street beside it.
+- **Lots** are flat terraces at the height of the street in front of them. A block whose lots differ by less than 1.2 m becomes one terrace.
+- **Parks** are tilted planes fitted to their streets.
+- **Retaining walls** (one shared mesh) close every step of more than 0.3 m between neighbouring terraces, or between a terrace and a sidewalk.
+- **The ground** is then cut and filled to sit 15 cm under every town surface, and it blends back to the natural slope within about 15 m. The river channel keeps its carved shape.
+- **Buildings** stand on their lot's terrace. Each plant stands on the surface under it (lot, park or sidewalk), or on the ground mesh.
+
+Buildings and plants are unchanged, so this needs no new version of either generator.
+
+**Format.** All the new scene keys are optional, and flat towns emit none of them:
+
+- `placement.z`.
+- Ground points as `[x, y, z]`, with the polygon's `z` used as a layer offset.
+- A top-level `terrain` list of world-space raw meshes (the ground grid and the walls), which Blender draws but leaves out of the camera framing.
+
+`urban/scene.py` validates them (mixed 2-D/3-D points and NaN heights are refused) and `blender/build_scene.py` reads them.
+
+| Town seed | Ground | Layout time | Ground and wall faces | Relief (m) | Centre above average (m) | Street grade, median / 90th pct | Streets over 15% | Walls (highest) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | flat | 1.07 s | – | – | – | – | – | – |
+| 0 | rolling | 1.72 s | 62,098 | 20.0 | 1.4 | 1.7% / 5.7% | 0.7% | 293 (5.1 m) |
+| 0 | hill_town | 1.44 s | 62,137 | 25.4 | 12.8 | 2.8% / 7.3% | 4.8% | 332 (12.3 m) |
+| 0 | valley | 1.34 s | 62,185 | 22.9 | −4.5 | 2.6% / 6.1% | 0% | 380 (6.7 m) |
+| 6 | flat | 0.92 s | – | – | – | – | – | – |
+| 6 | rolling | 1.12 s | 59,964 | 20.3 | −2.9 | 1.7% / 6.7% | 0.8% | 316 (7.7 m) |
+| 6 | hill_town | 1.19 s | 60,010 | 20.3 | 11.1 | 2.6% / 7.6% | 5.5% | 362 (8.5 m) |
+| 6 | valley | 1.19 s | 60,012 | 22.6 | −6.2 | 2.4% / 5.2% | 0% | 364 (8.8 m) |
+
+*Moderate relief (20 m), low-poly plants, one process (seeds 3 and 5 are similar). The terrain adds about 0.1–0.6 s per town (timings vary by about ±0.3 s between runs on this machine) and about 60,000 faces, or 5–7% of a town's 0.8–1.4 million. Buildings and plants keep their shared meshes.*
+
+```bash
+python -m urban.generate --seeds 6 --terrain hill_town --plan hill.png         # plan view with hillshade
+python -m urban.generate --seeds 0 --terrain valley --relief steep --render     # Blender renders
+```
+
+In a city specification: `CitySpec(terrain=Terrain(kind="hill_town", relief="moderate", high_ground="north"))`. The planner picks only the kind, the relief (gentle, moderate or steep: about 8, 20 or 45 m) and the direction of the hill top. Code turns these into numbers. Generation statistics report the measurements in the table above.
+
+Limitations, stated plainly:
+
+- **Streets ignore the slope.** The street plan is still grown without knowing the height, so on a hill about 5% of streets are steeper than 15%. Slope-aware street growth is the next step.
+- **Tall walls.** Back-to-back lots facing streets at different heights can meet at retaining walls up to about 12 m.
+- **The critic doesn't see terrain yet.** The planner prompt maps "hill town", "valley" and "rolling hills" to terrain, but the critic gets no terrain notes yet.
+- **Not yet built:** coastal towns, vegetation that responds to slope and moisture (moisture is computed but not used yet), and countryside woodland.
+- **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
 ## City specifications and the MCP server
 
@@ -235,6 +305,7 @@ urban/streets.py       street networks grown like real towns: main roads, river,
 urban/blocks.py        blocks as faces of the street graph; sidewalks and buildable land
 urban/district.py      street networks and blocks only: command line and plan view
 urban/lots.py          lots: recursive splitting with street frontage; fitting footprints
+urban/terrain.py       heightfield (noise, erosion, river valley, moisture) and the town fitted onto it
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
@@ -254,5 +325,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Next:** human ratings of plan views as an independent check; terrain; more district kinds (industrial edges, market squares); larger cities with several historic cores.
+- **Terrain (step 1 done):** hill towns, valleys and rolling ground, with graded streets, terraces and retaining walls. Next: slope-aware streets, coastal towns, vegetation by slope and moisture.
+- **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.
