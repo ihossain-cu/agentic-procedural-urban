@@ -44,6 +44,11 @@ class River(BaseModel):
     width: float = Field(26.0, ge=10.0, le=70.0, description="Width of the water (m).")
     distance_from_centre: float = Field(0.26, ge=0.15, le=0.45, description="How far the river passes from the "
                                         "old centre, as a fraction of the town radius.")
+    bridges: Literal["plain", "beam", "arch"] = Field(
+        "plain", description="How the bridges are built. plain: the street simply carried across; beam: a "
+                             "concrete deck with parapets on piers; arch: stone arches with parapets. On hilly "
+                             "ground (terrain not flat) beam and arch decks are raised over the water; on flat "
+                             "ground only the parapets show.")
 
 
 class Terrain(BaseModel):
@@ -174,7 +179,9 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
         woodland=WOODLAND[t.woodland])
     mats = None if spec.materials.style == "flat" else spec.materials.model_dump()
     wf = None if spec.waterfront.kind == "none" else WaterfrontSettings(kind=spec.waterfront.kind)
-    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats, waterfront=wf)
+    bridges = None if spec.river.bridges == "plain" or not spec.river.present else spec.river.bridges
+    return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats, waterfront=wf,
+                    bridges=bridges)
 
 
 def direction_of(bearing_rad: float) -> str:

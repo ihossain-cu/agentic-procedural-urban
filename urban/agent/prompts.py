@@ -33,6 +33,8 @@ How description words map to the specification:
   "wooded", "forested", "in the woods" -> woodland wooded; "a few woods", "copses" -> woodland some;
   otherwise woodland none;
   "gently sloping", "low hills" -> relief gentle; "steep", "mountain", "rugged" -> relief steep; else moderate
+- river.bridges: "stone bridge", "arched bridge", "old bridge", "medieval" -> arch; "modern bridge",
+  "concrete bridge" -> beam; otherwise plain
 - waterfront (coastal towns only; leave it none otherwise or when the description does not say how the town
   meets the sea): "harbour", "port", "fishing harbour" -> kind harbour; "quay", "quayside", "docks",
   "wharf" -> kind quay; "seafront", "promenade", "esplanade", "beach", "resort" -> kind promenade

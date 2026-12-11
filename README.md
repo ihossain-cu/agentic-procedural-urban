@@ -309,10 +309,29 @@ In a city specification: `CitySpec(terrain=Terrain(kind="coastal", coast="south"
 
 **Scene format and materials.** No new keys. The quay and the sea wall are one more world-space raw mesh in `terrain` (`source.kind` `quay_wall` or `sea_wall`, roles `wall` and `coping`), and the walk is ground polygons with role `quay` or `promenade`. The beach is a third material, `sand`, on the ground grid. It is listed only when it is used, so other towns' ground meshes are unchanged. With textured materials, the new roles map to the existing stone, paving and concrete patterns, so the Blender scripts needed no change. Workbench and plan views use the flat colours.
 
+**Bridges with form** (`urban/bridges.py`, `CitySpec.river.bridges`; any town with a river, not only coastal ones):
+
+- **plain** (the default): as before, the street surface carried across.
+- **beam:** a concrete deck slab 0.8 m deep with parapets, piers at most 14 m apart in the channel, and an abutment in each bank.
+- **arch:** stone segmental arches of up to 22 m, springing 0.3 m above the water, with spandrel walls up to the deck, piers between the arches, stone parapets and abutments.
+
+The structure reaches 4 m into each bank beyond the water. On terrain, the junctions at either end of a beam or arch bridge are held so that the street surface stands at least 2.6 m (beam) or 3.4 m (arch) above the water, and the approaches ramp up to it. On flat ground the river has no channel, so a bridge gets its parapets only. Each town's bridges are one raw mesh in `terrain` (`source.kind` `bridges`), with roles `concrete` or `wall` and `coping`, which map to the existing concrete and stone patterns.
+
+Measured on six towns per ground type (seeds 0–5, stand-in plants):
+
+| | bridges | bridge faces | layout time (median) | 90th-percentile street grade |
+|---|---|---|---|---|
+| flat, plain / beam / arch | 1–3 | 0 / 48–156 / 48–156 | 0.47 / 0.49 / 0.53 s | – |
+| valley, plain / beam / arch | 1–3 | 0 / 132–294 / 150–318 | 0.84 / 0.92 / 0.89 s | 5.5–6.6%, unchanged |
+| hill town, plain / beam / arch | 1–2 | 0 / 132–264 / 150–300 | 0.76 / 0.85 / 0.78 s | 5.5–6.8%, unchanged |
+
+The planner prompt maps "stone bridge", "arched bridge", "old bridge" and "medieval" to arch, and "modern bridge" and "concrete bridge" to beam.
+
 Limitations, stated plainly:
 
-- **Not rendered yet.** Blender is not installed in the container where this was built. The geometry is checked by tests (vertical wall faces facing the sea, founded below the dredged floor, ground under the quay), and the figures above are plan views.
-- **Bridges are still plain.** The harbour street crosses the river mouth as a street quad on two raised ends. Decks, parapets, piers and arches are the next step.
+- **Not rendered yet.** Blender is not installed in the container where this was built. The geometry is checked by tests (vertical wall faces facing the sea, founded below the dredged floor, ground under the quay; bridge faces planar and facing out, decks clear of the water, piers only in the channel, arches above the water), and the figures above are plan views.
+- **Bridges are simple shapes.** There are no cutwaters on the piers, no voussoirs, and no railings other than solid parapets. The arch count comes from the span alone, not from the style of the town.
+- **Raised decks bring their approaches up too.** The street rises up to 3.4 m above the water. The whole edge from junction to junction ramps, and lots facing it are terraced to match. A bridge whose junctions are far from the river ramps gently but over a long way.
 - **On steep coasts the quay is high.** The harbour street follows the ground, so with steep relief the quay stands up to 11 m above the sea, with a wall of about 15 m.
 - **The layout is redrawn.** The harbour street's side streets draw from the same random sequence, so a coastal town with a waterfront is a different draw of the same town, not today's town with a quay added. On average it has more lots (172 against 128 over six seeds with stand-in plants), but one seed in six came out smaller.
 - **The shore beyond the town is left natural.** The harbour street stops at the last street that meets it.
@@ -518,6 +537,7 @@ urban/district.py      street networks and blocks only: command line and plan vi
 urban/lots.py          lots: recursive splitting with street frontage; fitting footprints
 urban/terrain.py       heightfield (noise, erosion, river valley, moisture) and the town fitted onto it
 urban/waterfront.py    coastal waterfronts: shoreline, harbour street, quay or promenade, quay and sea walls
+urban/bridges.py       bridge structures: beam (slab, piers, parapets) and arch (stone arches, spandrels)
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
@@ -538,6 +558,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
 - **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts.
-- **Waterfronts (step 1 done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, and quay and sea walls. Next: bridges with decks, parapets and arches; a harbour basin with a breakwater and jetties; measurements, notes and benchmark descriptions for the waterfront.
+- **Waterfronts (steps 1–2 done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, and beam or arch bridges. Next: a harbour basin with a breakwater and jetties; measurements, notes and benchmark descriptions for the waterfront.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.
