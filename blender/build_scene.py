@@ -21,6 +21,9 @@ import time
 import bpy
 from mathutils import Vector
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pbr_materials  # noqa: E402  (procedural materials for Eevee / Cycles; Workbench keeps flat colours)
+
 
 def parse_args():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -34,42 +37,16 @@ def parse_args():
     return p.parse_args(argv)
 
 
-def srgb_to_linear(c):
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def hex_to_rgba(hex_color):
-    h = hex_color.lstrip("#")
-    r, g, b = (int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
-    return (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), 1.0)
-
-
-class Materials:
-    """One Blender material per (role, colour), shared by every object that uses it."""
-
-    def __init__(self):
-        self.cache = {}
-
-    def get(self, role, hex_color):
-        key = (role, hex_color.lower())
-        if key not in self.cache:
-            rgba = hex_to_rgba(hex_color)
-            mat = bpy.data.materials.new(f"{role}_{hex_color.lstrip('#')}")
-            mat.diffuse_color = rgba  # Workbench
-            mat.use_nodes = True
-            bsdf = mat.node_tree.nodes.get("Principled BSDF")
-            if bsdf is not None:  # Eevee / Cycles
-                bsdf.inputs["Base Color"].default_value = rgba
-                bsdf.inputs["Roughness"].default_value = 0.1 if role == "window" else 0.8
-            self.cache[key] = mat
-        return self.cache[key]
+class Materials(pbr_materials.Materials):
+    """One Blender material per (role, colour, pbr), shared by every object that uses it."""
 
 
 def make_mesh(name, data, mats):
     mesh = bpy.data.meshes.new(name)
     mesh.from_pydata([tuple(v) for v in data["verts"]], [], [tuple(f) for f in data["faces"]])
+    pbr_materials.set_uvs(mesh, data.get("uvs"))
     for m in data["materials"]:
-        mesh.materials.append(mats.get(m["role"], m["color"]))
+        mesh.materials.append(mats.entry(m))
     mesh.polygons.foreach_set("material_index", data["face_materials"])
     mesh.update()
     return mesh
@@ -101,10 +78,11 @@ def add_ground(polys, mats, coll):
         return None
     verts, faces, fmat, mat_list, index = [], [], [], [], {}
     for poly in polys:
-        key = (poly.get("role", "ground"), poly["color"].lower())
+        pbr = poly.get("pbr")
+        key = (poly.get("role", "ground"), poly["color"].lower(), tuple(sorted((pbr or {}).items())))
         if key not in index:
             index[key] = len(mat_list)
-            mat_list.append(mats.get(*key))
+            mat_list.append(mats.get(key[0], key[1], pbr))
         base = len(verts)
         dz = poly.get("z", 0.0)
         verts += [(p[0], p[1], (p[2] if len(p) > 2 else 0.0) + dz) for p in poly["points"]]
@@ -112,6 +90,8 @@ def add_ground(polys, mats, coll):
         fmat.append(index[key])
     mesh = bpy.data.meshes.new("ground")
     mesh.from_pydata(verts, [], faces)
+    if any("pbr" in p for p in polys):                 # textured: UVs are plan x, y in metres
+        pbr_materials.set_uvs(mesh, [[(verts[i][0], verts[i][1]) for i in f] for f in faces])
     for m in mat_list:
         mesh.materials.append(m)
     mesh.polygons.foreach_set("material_index", fmat)
@@ -129,6 +109,19 @@ def add_terrain(meshes, mats, coll):
             mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
             mesh.update()
         coll.objects.link(bpy.data.objects.new(f"terrain_{n}", mesh))
+
+
+def set_world_color(scene, rgb):
+    """Background colour for every engine: Workbench reads world.color, Eevee and Cycles the world's
+    Background node (Blender 5 worlds have nodes by default, so world.color alone renders grey there)."""
+    if scene.world is None:
+        scene.world = bpy.data.worlds.new("world")
+    scene.world.color = rgb
+    nt = scene.world.node_tree
+    bg = nt.nodes.get("Background") if nt is not None else None
+    if bg is not None:
+        bg.inputs["Color"].default_value = (*rgb, 1.0)
+        bg.inputs["Strength"].default_value = 1.0
 
 
 def make_camera(bounds, view, custom=None):
@@ -194,9 +187,8 @@ def setup_render(scene, engine, res):
         sun.data.energy = 3.0
         sun.rotation_euler = (math.radians(50), 0, math.radians(30))
         scene.collection.objects.link(sun)
-        world = bpy.data.worlds.new("world")
-        world.color = (0.8, 0.8, 0.8)
-        scene.world = world
+        scene.world = bpy.data.worlds.new("world")
+        set_world_color(scene, (0.8, 0.8, 0.8))
     scene.render.film_transparent = True
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
@@ -235,6 +227,10 @@ def main():
         obj.rotation_euler = (0.0, 0.0, math.radians(pl.get("rotation_deg", 0.0)))
         sc = pl.get("scale", 1.0)
         obj.scale = (sc, sc, sc)
+        if "tint" in pl:                               # per-instance variation, read by the shader
+            obj["tint"] = [float(c) for c in pl["tint"]]
+        if "wear" in pl:
+            obj["wear"] = float(pl["wear"])
         coll.objects.link(obj)
         b = placed_bbox(boxes[inst["key"]], pl)
         bounds = [min(bounds[0], b[0]), max(bounds[1], b[1]), min(bounds[2], b[2]), max(bounds[3], b[3]),
@@ -258,9 +254,7 @@ def main():
         sky = view == "street"                           # at eye level, a sky instead of an empty background
         scene.render.film_transparent = not sky
         if sky:
-            if scene.world is None:
-                scene.world = bpy.data.worlds.new("world")
-            scene.world.color = (0.52, 0.68, 0.86)
+            set_world_color(scene, (0.52, 0.68, 0.86))
         path = os.path.abspath(os.path.join(args.out_dir, f"{view}.png"))
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)

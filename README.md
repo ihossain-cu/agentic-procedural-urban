@@ -261,6 +261,27 @@ Limitations, stated plainly:
 - **Plants have no seasons, age or new species yet.** The habitat only re-weights existing species. With woodland on, the aerial camera frames the woods as well, so the town looks smaller in the frame.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
+## Materials and textures
+
+![The same street: flat colours in Workbench, flat colours in Cycles, textured in Cycles](docs/materials_street.png)
+
+*Left to right: Workbench (as every plan view and benchmark render), Cycles with flat colours, Cycles with materials (rowhouses brick, shops stone, houses timber siding, plus street, sidewalk and grass).*
+
+`CitySpec.materials` has a `style` (flat, auto, brick, stone, stucco, timber) and a `weathering` (new, lived_in, old). The default `flat` gives exactly the old scene: the scene JSON of a flat town and of a hill town is byte-identical before and after this change. With any other style:
+
+- **Buildings** get a pba finish (pba 0.4): `auto` picks by kind (terraces mostly brick, also stucco or stone, with slate or tile; houses mostly siding with shingle, also brick or stucco; shops and civic buildings brick, stone, stucco or concrete, malls concrete or stucco with membrane); a named style puts that wall material on every building but the malls.
+- **Plants** are textured raw meshes from flora 0.6 (bark by species, leaf colour noise).
+- **Ground** polygons get a `pbr` descriptor by role (asphalt streets and parking, paving on sidewalks and in the centre, grass on lawns, gardens, banks and the country, glossy water). Their UVs are plan x, y, so the scene stores nothing more for them. The terrain grid gets plan-x, y UVs and retaining walls get stone.
+- **Per-instance variation** goes through the placement: `tint` (an RGB offset of up to about 4%) and `wear` (added to the weathering), seeded per instance after every layout draw. Blender stores them on the object and the shader reads them with Attribute nodes, so instances still share one mesh.
+
+The layout is unchanged by materials: same instances, positions, meshes and ground polygons (tested). The planner prompt maps words such as "red-brick", "stone village", "whitewashed" or "clapboard" to a style, and the critic is told never to change materials, because the plan view and the measurements do not show them. The district benchmark is therefore not affected and was not re-run.
+
+**Cost.** Generating the default town (seed 0) takes 0.86 s flat and 1.10 s with `style: auto` (building UVs for every design). Rendering the example street above (6 buildings, 7 full-detail trees, 1,100 px, 64 samples) takes 73 s in Cycles on the CPU, against 56 s with flat colours. A hill town of radius 250 m renders in Workbench in 2.5 s either way, with 0 pixels different.
+
+**Versions.** Needs pba 0.4 and flora 0.6 (pinned in `requirements.txt`). The three `blender/pbr_materials.py` files must be the same, which a test checks when the generators are installed side by side.
+
+**Limitations.** Patterns are procedural only (no image textures). Leaf cards have no alpha cut-outs. Materials show only in Eevee and Cycles; the `top` plan view stays flat on purpose.
+
 ## City specifications and the MCP server
 
 A town can be asked for in planner's terms (`urban/spec.py`), which is what the agents will write:

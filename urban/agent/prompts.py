@@ -33,6 +33,12 @@ How description words map to the specification:
   "wooded", "forested", "in the woods" -> woodland wooded; "a few woods", "copses" -> woodland some;
   otherwise woodland none;
   "gently sloping", "low hills" -> relief gentle; "steep", "mountain", "rugged" -> relief steep; else moderate
+- materials (only for textured renders; plan views and measurements never show them; leave style flat
+  unless the description says what the town is built of or asks for textures or realism):
+  "brick town", "red-brick" -> style brick; "stone village", "granite", "limestone" -> stone;
+  "whitewashed", "Mediterranean", "rendered" -> stucco; "clapboard", "timber", "New England" -> timber;
+  "textured", "realistic", "materials" without a material named -> auto;
+  "ancient", "weathered", "run-down" -> weathering old; "new", "freshly built" -> new; else lived_in
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""
 
@@ -54,6 +60,7 @@ Revision strategies, in order of preference:
   terrain.relief or bring the river closer to the centre (river.distance_from_centre); the sea in the wrong
   place: correct terrain.coast; streets that come out too steep or too few on a hillside: lower
   terrain.relief
+- never change materials to fix the plan: they do not show in the plan view or the measurements
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not
 declare a match while notes remain unless you explain why the description is still met."""

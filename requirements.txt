@@ -2,10 +2,10 @@
 # COMPATIBLE in tests/test_versions.py to the new package versions and run pytest -q.
 # For local development next to their folders, use instead:
 #   pip install -e ../agentic-procedural-buildings -e ../agentic-procedural-plants
-# buildings 0.3.0 (pba): building types (houses, townhouse rows, malls)
-agentic-procedural-buildings @ git+https://github.com/ihossain-cu/agentic-procedural-buildings@366b5a7ee9f17f03ef8d1d2c6e3a176eb8422653
-# plants 0.5.0 (flora)
-agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants@91e70a33e313d4c58e0be6ac32c8c8f5bd845b6f
+# buildings 0.4.0 (pba): building types, textured materials and UVs
+agentic-procedural-buildings @ git+https://github.com/ihossain-cu/agentic-procedural-buildings@bc46cda5a1f86a2c98af0adbcf5ca6d461981624
+# plants 0.6.0 (flora): bark and leaf UVs and materials
+agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants@e66533041bc7b288ec7b2384070764f48fa98a21
 pydantic>=2.7
 pillow>=10.0
 mcp>=2.0,<3
