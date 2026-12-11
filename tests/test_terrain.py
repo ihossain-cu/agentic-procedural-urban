@@ -369,7 +369,6 @@ def test_species_follow_the_ground():
     """On a steep hill town, the plants off the streets on dry slopes are more often pines with habitat on."""
     from urban.streets import WIDTH
     from urban.geom2d import point_segment_distance
-    from urban.vegetation import MAX_PLANT_SLOPE
 
     def pine_share(hab):
         town, parts = _steep(6, True, habitat=hab)
