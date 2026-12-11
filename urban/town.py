@@ -63,10 +63,12 @@ class Town:
     cameras: dict
     stats: dict
     outlines: list = field(default_factory=list)   # (key, corner polygon) of rotated buildings, for plan views
+    terrain: list = field(default_factory=list)    # raw meshes in world coordinates: ground grid, retaining walls
+    heightfield: object = None                     # urban.terrain.Heightfield of the ground, for plan views
 
     def scene(self) -> dict:
         """The scene payload for urban.scene.render_scene (or any other renderer)."""
-        return scene_payload(self.meshes, self.instances, self.ground, self.cameras)
+        return scene_payload(self.meshes, self.instances, self.ground, self.cameras, terrain=self.terrain or None)
 
 
 def rotated_rect(local: Rect, rotation_deg: float, x: float = 0.0, y: float = 0.0) -> Rect:
@@ -230,8 +232,14 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
     px = lambda x, y: ((x - x0) * s, size - (y - y0) * s)
     img = Image.new("RGB", (size, size), "white")
     d = ImageDraw.Draw(img, "RGBA")
+    hf = getattr(town, "heightfield", None)
+    if hf is not None:
+        d.rectangle([0, 0, size, size], fill=COUNTRY)
     for poly in sorted(town.ground, key=lambda p: p["z"]):
-        d.polygon([px(*p) for p in poly["points"]], fill=poly["color"])
+        d.polygon([px(p[0], p[1]) for p in poly["points"]], fill=poly["color"])
+    if hf is not None:                               # hillshade and 5 m contours over the ground
+        img = _shade(img, hf, (x0, x1, y0, y1), size)
+        d = ImageDraw.Draw(img, "RGBA")
     if town.outlines:
         for key, poly in town.outlines:
             d.polygon([px(*p) for p in poly], fill=material_color(town.meshes[key], "wall"), outline="#333333")
@@ -249,6 +257,35 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     img.save(path)
     return path
+
+
+COUNTRY = "#9fb57f"
+
+
+def _shade(img, hf, extent, size: int, contour: float = 5.0):
+    """Multiply the plan by a hillshade (light from the north-west) and darken every `contour` metres."""
+    import numpy as np
+    from PIL import Image
+
+    x0, x1, y0, y1 = extent
+    span = max(x1 - x0, y1 - y0)
+    s = np.arange(size) + 0.5
+    X, Y = np.meshgrid(x0 + s / size * span, y0 + (size - s) / size * span)
+    H = hf.sample(X, Y)
+    px = span / size
+    gy, gx = np.gradient(H, px)
+    gy = -gy                                         # image rows run south
+    nz = 1.0 / np.sqrt(1 + gx ** 2 + gy ** 2)
+    lx, ly, lz = -0.5, 0.5, 0.7071
+    shade = np.clip((-gx * lx - gy * ly + lz) * nz / 1.0, 0, 1)
+    k = 0.55 + 0.45 * shade / max(shade.mean(), 1e-6) * 0.8
+    band = np.floor(H / contour)
+    edge = np.zeros_like(band, dtype=bool)
+    edge[:, 1:] |= band[:, 1:] != band[:, :-1]
+    edge[1:, :] |= band[1:, :] != band[:-1, :]
+    k = np.where(edge, k * 0.7, k)
+    a = np.asarray(img, dtype=float) * np.clip(k, 0, 1.2)[..., None]
+    return Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
 
 
 def main() -> None:
