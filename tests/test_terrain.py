@@ -350,3 +350,71 @@ def test_city_spec_coast_fields():
     assert not errs
     st = to_town_spec(CitySpec(terrain=Terrain(kind="coastal", coast="east"))).streets
     assert st.river_angle == pytest.approx(0.0)                       # a river with no course runs to the sea
+
+
+# ------------------------------------------------------------------ step 3: plants by moisture and slope, woodland
+
+def test_habitat_weights_follow_moisture_and_slope():
+    from urban.vegetation import habitat_weights
+    mix = {"willow": 1, "pine": 1, "oak": 1}
+    wet, dry_steep = habitat_weights(mix, 0.9, 1.0), habitat_weights(mix, 0.05, 25.0)
+    assert set(wet) == set(dry_steep) == set(mix)                    # only the shares change
+    assert wet["willow"] > wet["oak"] > wet["pine"]
+    assert dry_steep["pine"] > dry_steep["oak"] > dry_steep["willow"]
+    flat = habitat_weights(mix, 0.35, 0.0)
+    assert flat == pytest.approx(mix)                                # moderate, level ground: the plain mix
+
+
+def test_species_follow_the_ground():
+    """On a steep hill town, the plants off the streets on dry slopes are more often pines with habitat on."""
+    from urban.streets import WIDTH
+    from urban.geom2d import point_segment_distance
+    from urban.vegetation import MAX_PLANT_SLOPE
+
+    def pine_share(hab):
+        town, parts = _steep(6, True, habitat=hab)
+        plan = parts["plan"]
+        g, hf = plan.graph, plan.terrain[0]
+        slope = hf.slope_deg()
+        n = pines = 0
+        for k, p in town.instances:
+            if k in town.buildings:
+                continue
+            x, y = p["x"], p["y"]
+            if any(abs(point_segment_distance((x, y), g.nodes[a], g.nodes[b]) - (WIDTH[g.kind[(a, b)]] / 2 + 1.3)) < 0.05
+                   for a, b in g.edges_near((x, y), (x, y), 15)):
+                continue                                              # street trees keep one species a street
+            j, i = int((y - hf.y0) / hf.cell), int((x - hf.x0) / hf.cell)
+            if slope[j, i] > 6:
+                n += 1
+                pines += k.startswith("pine")
+        return pines / max(n, 1)
+    assert pine_share(True) > pine_share(False) + 0.1
+
+
+def test_woodland_is_outside_the_town_and_leaves_the_town_alone():
+    from urban.geom2d import point_segment_distance
+    from urban.vegetation import MAX_PLANT_SLOPE
+
+    base, _ = _steep(6, True, relief=20.0)
+    town, parts = _steep(6, True, relief=20.0, woodland=0.2)
+    n = town.stats["woodland trees"]
+    assert n > 200 and "woodland trees" not in base.stats
+    assert town.instances[:-n] == base.instances                    # its own random numbers: the town is unchanged
+    plan = parts["plan"]
+    hf = plan.terrain[0]
+    slope = hf.slope_deg()
+    g = plan.graph
+    for k, p in town.instances[-n:]:
+        x, y = p["x"], p["y"]
+        assert not point_in_polygon(x, y, plan.boundary)
+        j, i = int((y - hf.y0) / hf.cell), int((x - hf.x0) / hf.cell)
+        assert slope[j, i] <= MAX_PLANT_SLOPE + 1e-9
+        assert all(point_segment_distance((x, y), g.nodes[a], g.nodes[b]) > 5 for a, b in g.edges_near((x, y), (x, y), 15))
+    again, _ = _steep(6, True, relief=20.0, woodland=0.2)
+    assert scene_hash(again) == scene_hash(town)
+
+
+def test_city_spec_woodland():
+    assert to_town_spec(CitySpec(terrain=Terrain(kind="rolling", woodland="some"))).terrain.woodland == 0.2
+    assert CitySpec().terrain.woodland == "none"

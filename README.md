@@ -182,12 +182,52 @@ python -m urban.generate --seeds 6 --terrain hill_town --relief steep --flat-str
 
 In a city specification: `CitySpec(terrain=Terrain(kind="hill_town", relief="moderate", high_ground="north"))` or `Terrain(kind="coastal", coast="south")`. The planner picks only the kind, the relief (gentle, moderate or steep: about 8, 20 or 45 m), the direction of the hill top and the direction of the sea. A coastal town's river must run towards the sea: validation refuses a course along the coast, and a river with no course runs to the sea. Code turns these into numbers. Generation statistics report the measurements in the table above.
 
+**Plants by moisture and slope.** On terrain, each plant in a park, garden or riverside block is chosen from its usual mix, re-weighted for the spot it stands on (`urban/vegetation.py: habitat_weights`):
+
+- **Moisture** comes from nearness to the river plus where rain gathers (D8 flow accumulation on the natural ground), from 0 (dry) to 1 (wet).
+- **Willows and poplars** gain on wet ground. **Pines and scrub** gain on dry or steep ground, and oaks and maples hold the middle.
+- **The species never change, only their shares.** On level ground of moderate moisture the shares are exactly the usual mix.
+- **Riverside blocks** draw from the bank trees and the woodland species together, so the dry valley sides away from the water get pines and oaks instead of willows.
+- **Bare ground:** nothing is planted where the natural ground is steeper than 35°.
+- **Street trees** keep one species per street.
+
+`TerrainSettings.habitat=False` (`--plain-species`) turns this off. The same random numbers are drawn either way.
+
+| Off-street plants (no street trees) | Plain mixes | By moisture and slope |
+|---|---|---|
+| Steep hill town (seed 6), dry slopes (moisture < 0.3, slope > 6°), 505 plants | willow 30%, shrub 26%, poplar 19%, birch 14%, pine 0% | **pine 38%**, shrub 25%, birch 17%, oak 9%, willow 0% |
+| Steep rolling town (seed 3), dry slopes, 177 plants | shrub 59%, maple 12%, oak 10%, pine 7% | shrub 58%, **pine 26%**, birch 7%, oak 6% |
+| Valley town (seed 0), wet ground (moisture > 0.5), 92 plants | willow 51%, poplar 35%, birch 14% | willow 55%, poplar 22%, birch 12%, oak 7% |
+
+**Countryside woodland.** `Terrain.woodland` can be none (the default), some (about a fifth of the countryside) or wooded (nearly half). Woods grow in patches of a low-frequency noise field, on a jittered 16 m grid:
+
+- They stay outside the town and at least 5 m clear of the roads.
+- They keep off the river and its banks, the sea, and ground steeper than 35°.
+- Species come from a woodland mix, re-weighted the same way as the town's plants.
+- Woodland uses its own random numbers, so the town is identical with or without it (tested).
+
+![Steep hill town with patches of woodland](docs/terrain_vegetation.png)
+
+*Steep hill town (seed 6) with woodland "some": 1,239 woodland trees in patches around the town. Blender 5.0 Workbench.*
+
+| Town seed | Plants | Layout time | Plants (of them woodland) | Faces |
+|---|---|---|---|---|
+| 0 | plain mixes | 1.26 s | 1,235 | 1,171,307 |
+| 0 | by moisture and slope | 1.33 s | 1,235 | 1,189,430 |
+| 0 | + woodland some | 1.50 s | 2,384 (1,149) | 2,487,785 |
+| 0 | + woodland wooded | 1.91 s | 3,563 (2,328) | 3,811,694 |
+| 6 | by moisture and slope | 1.15 s | 1,221 | 1,121,358 |
+| 6 | + woodland some | 1.32 s | 2,460 (1,239) | 2,459,517 |
+| 6 | + woodland wooded | 1.64 s | 3,925 (2,704) | 4,056,501 |
+
+*Hill town, moderate relief, low-poly plants. Woodland roughly doubles or triples a town's faces, because each tree is an instance of a shared mesh. That's why it is off by default and the planner is told to use it only when a description mentions woods.*
+
 Limitations, stated plainly:
 
 - **Tall walls.** Most walls are low (90th percentile 3–7 m), but a few reach 20 m. They appear where a lot on high ground borders a road dropping to a bridge, or where back-to-back lots face streets at different heights. Stepped terraces would break these up.
 - **The shore is left empty.** Coastal towns stop at the town edge, often 30–100 m short of the shore. There is no waterfront street, quay or harbour yet.
 - **The critic doesn't see terrain yet.** The planner prompt maps "hill town", "valley", "rolling hills" and "harbour" or "seaside" to terrain, but the critic gets no terrain notes yet (step 4).
-- **Not yet built:** vegetation that responds to slope and moisture (moisture is computed but not used yet), and countryside woodland. Large riverside blocks fill with bank trees, which reads as a wooded valley.
+- **Plants have no seasons, age or new species yet.** The habitat only re-weights existing species. With woodland on, the aerial camera frames the woods as well, so the town looks smaller in the frame.
 - **Workbench only.** The renders above are Workbench. Eevee and Cycles read the same scene but were not checked.
 
 ## City specifications and the MCP server
@@ -361,6 +401,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **City specifications, measurements and MCP server (done).**
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
-- **Terrain (steps 1–2 done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces and retaining walls. Next: vegetation by slope and moisture, then terrain measurements and notes for the critic.
+- **Terrain (steps 1–3 done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, and optional woodland. Next: terrain measurements and notes for the critic.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.

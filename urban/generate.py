@@ -27,7 +27,7 @@ from .meshes import building_mesh, plant_meshes
 from .streets import WIDTH, StreetPlan, StreetSettings, grow_streets
 from .terrain import BLOCK_FLAT, FLOODPLAIN, SEA, TerrainSettings, TownGround
 from .town import Town
-from .vegetation import keys_by_species, poisson_disk, scatter
+from .vegetation import MAX_PLANT_SLOPE, habitat_weights, keys_by_species, pick, poisson_disk, scatter
 
 COLORS = {"marking": "#e8e4d8", "country": "#9fb57f", "water": "#6f9fc4", "street": "#55575a", "main": "#4a4c50",
           "sidewalk": "#b8b2a6", "bank": "#8fae6a", "paving": "#c9bfa8", "yard": "#93a96e",
@@ -208,6 +208,9 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     instances, outlines, footprints = [], [], []
     tg = _fit_streets(plan, spec) if spec.terrain is not None else None
     ground = _ground(plan, blocks, use) if tg is None else _ground_on_terrain(plan, blocks, use, tg)
+    site, slope_at = _habitat(tg, spec) if tg is not None else (None, None)
+    # by the water the bank trees, on the drier valley sides away from it the woodland species as well
+    BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + WOOD_MIX.get(k, 0) for k in {**spec.bank_mix, **WOOD_MIX}}
     groups: Counter = Counter()
     all_lots: list[Lot] = []
 
@@ -243,14 +246,14 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
                     groups["buildings"] += 1
                     groups[f"buildings {key.rsplit('_', 1)[0]}"] += 1
                     if u == "residential":                    # a tree or shrubs in the garden
-                        garden = scatter(lot.poly, spec.garden_mix, keys, rng, 5.0,
-                                         avoid=[_rect_bounds(corners)], margin=2.0, scale=(0.5, 0.75), max_points=2)
+                        garden = scatter(lot.poly, spec.garden_mix, keys, rng, 5.0, avoid=[_rect_bounds(corners)],
+                                         margin=2.0, scale=(0.5, 0.75), max_points=2, site=site)
                         instances += garden
                         groups["garden plants"] += len(garden)
                 if not row:
                     groups["empty lots"] += 1
         elif u == "park" and b.land:
-            trees = scatter(b.land, spec.park_mix, keys, rng, 9.0, margin=0.0)
+            trees = scatter(b.land, spec.park_mix, keys, rng, 9.0, margin=0.0, site=site)
             near = [(p["x"] - 2.5, p["x"] + 2.5, p["y"] - 2.5, p["y"] + 2.5) for _, p in trees]
             shrubs = scatter(b.land, {"shrub": 1}, keys, rng, 4.0, avoid=near, margin=1.0, scale=(0.7, 1.2),
                              max_points=int(math.sqrt(b.area)))
@@ -262,8 +265,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         elif u == "riverside" and b.sidewalk:
             pts = [p for p in poisson_disk(b.sidewalk, 10.0, rng)
                    if not point_in_polygon(p[0], p[1], _wide_river(plan))]
+            if slope_at is not None:                       # no trees on the steepest valley sides
+                pts = [p for p in pts if slope_at(*p) <= MAX_PLANT_SLOPE]
             for x, y in pts:
-                sp = _pick(rng, spec.bank_mix)
+                sp = _pick(rng, spec.bank_mix) if site is None else pick(rng, site(x, y, BANK_AND_WOOD))
                 instances.append((rng.choice(keys[sp]), {"x": round(x, 2), "y": round(y, 2),
                                   "rotation_deg": round(rng.uniform(-180, 180), 1), "scale": round(rng.uniform(0.8, 1.05), 3)}))
             groups["riverbank trees"] += len(pts)
@@ -271,6 +276,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     trees = _street_trees(plan, blocks, spec, keys, rng)
     instances += trees
     groups["street trees"] = len(trees)
+    if tg is not None and spec.terrain.woodland > 0:
+        wood = _woodland(plan, tg, spec, keys, site, slope_at)
+        instances += wood
+        groups["woodland trees"] = len(wood)
 
     meshes = {**bmeshes, **raw_plants}
     used = {k for k, _ in instances}
@@ -458,6 +467,64 @@ def _fit_streets(plan: StreetPlan, spec: TownSpec) -> TownGround:
     if plan.river:
         tg.exclude.append(_wide_river(plan))
     return tg
+
+
+WOOD_MIX = {"oak": 3, "pine": 3, "birch": 2, "maple": 2, "willow": 1, "poplar": 1}
+
+
+def _habitat(tg: TownGround, spec: TownSpec):
+    """site(x, y, mix) -> species weights for that spot by moisture and slope of the natural ground, and
+    slope_at(x, y) in degrees. With TerrainSettings.habitat False, site is None (the plain mixes)."""
+    from .terrain import Heightfield, moisture
+
+    hf = tg.hf
+    slope = Heightfield(hf.x0, hf.y0, hf.cell, hf.slope_deg())
+    if not spec.terrain.habitat:
+        return None, slope
+    wet = Heightfield(hf.x0, hf.y0, hf.cell, moisture(hf, tg.d_river))
+    return (lambda x, y, mix: habitat_weights(mix, wet(x, y), slope(x, y))), slope
+
+
+def _woodland(plan: StreetPlan, tg: TownGround, spec: TownSpec, keys, site, slope_at) -> list:
+    """Woods in the countryside: patches of a low-frequency noise field covering `woodland` of it, planted
+    on a jittered 16 m grid, clear of the town, the roads, the water and ground steeper than
+    MAX_PLANT_SLOPE. Its own random numbers, so the town itself is unchanged."""
+    import numpy as np
+
+    from .geom2d import point_segment_distance
+    from .terrain import SHORE, country_extent, fbm
+
+    hf = tg.hf
+    rng = random.Random(spec.seed + 307)
+    nrng = np.random.default_rng(spec.seed + 307)
+    patch = fbm(hf.shape, hf.cell, 260.0, 3, nrng)
+    cut = float(np.quantile(patch, 1.0 - spec.terrain.woodland))
+    x0, x1, y0, y1 = country_extent(plan.boundary)
+    step, out = 16.0, []
+    g = plan.graph
+    coastal = spec.terrain.kind == "coastal"
+    half = plan.settings.river_width / 2
+    xs = np.arange(x0 + 40, x1 - 40, step)
+    ys = np.arange(y0 + 40, y1 - 40, step)
+    for y in ys:
+        for x in xs:
+            px, py = x + rng.uniform(-5, 5), y + rng.uniform(-5, 5)
+            j, i = int((py - hf.y0) / hf.cell), int((px - hf.x0) / hf.cell)
+            if patch[j, i] < cut or point_in_polygon(px, py, plan.boundary):
+                continue
+            if slope_at(px, py) > MAX_PLANT_SLOPE or (coastal and hf(px, py) < SHORE):
+                continue
+            if tg.d_river is not None and tg.d_river[j, i] < half + 12:
+                continue
+            if any(point_segment_distance((px, py), g.nodes[a], g.nodes[b]) < WIDTH[g.kind[(a, b)]] / 2 + 5
+                   for a, b in g.edges_near((px, py), (px, py), 15.0)):
+                continue
+            mix = WOOD_MIX if site is None else site(px, py, WOOD_MIX)
+            sp = pick(rng, mix)
+            out.append((rng.choice(keys[sp]), {"x": round(px, 2), "y": round(py, 2),
+                                               "rotation_deg": round(rng.uniform(-180, 180), 1),
+                                               "scale": round(rng.uniform(0.75, 1.1), 3)}))
+    return out
 
 
 def _poly3(points, zs, color, offset, role, tg: TownGround | None, surface: bool = True) -> dict:
@@ -707,6 +774,8 @@ def main() -> None:
                    help="ground shape (flat: as before terrain existed)")
     p.add_argument("--coast", default="south", help="coastal: direction of the sea (north, south-east, ...)")
     p.add_argument("--flat-streets", action="store_true", help="grow streets as on flat ground (no slope steering)")
+    p.add_argument("--woodland", type=float, default=0.0, help="share of the countryside under woods (0-0.6)")
+    p.add_argument("--plain-species", action="store_true", help="plant mixes not adjusted to moisture and slope")
     p.add_argument("--relief", choices=["gentle", "moderate", "steep"], default="moderate")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
@@ -717,6 +786,7 @@ def main() -> None:
         t0 = time.time()
         terrain = None if args.terrain == "flat" else TerrainSettings(
             kind=args.terrain, relief=RELIEF[args.relief], slope_aware=not args.flat_streets,
+            woodland=args.woodland, habitat=not args.plain_species,
             coast=math.radians(BEARING[args.coast]) if args.terrain == "coastal" else None)
         if args.terrain == "coastal":                     # the river runs to the sea
             spec_streets = StreetSettings(radius=args.radius, river=not args.no_river, river_angle=terrain.coast)

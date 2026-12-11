@@ -33,6 +33,26 @@ def pick(rng: random.Random, weights: dict[str, float]) -> str:
     return name
 
 
+# ---------------------------------------------------------------- habitat (terrain only)
+
+# How each species answers to its site: (wet, steep). wet > 0 favours moist ground (valley floors, river
+# banks), < 0 dry ground; steep > 0 favours slopes. Willows and poplars line rivers, pines and scrub take
+# dry, steep ground, oaks and maples the moderate ground between.
+HABITAT = {"willow": (2.5, -1.5), "poplar": (1.5, -0.8), "maple": (0.4, -0.3), "oak": (-0.3, 0.0),
+           "birch": (0.0, 0.6), "pine": (-1.8, 1.6), "shrub": (-0.5, 1.0), "palm": (-0.5, -0.5)}
+MAX_PLANT_SLOPE = 35.0     # degrees: steeper ground is left bare
+
+
+def habitat_weights(base: dict[str, float], moisture: float, slope_deg: float) -> dict[str, float]:
+    """Species weights for one site: the base mix scaled by how well each species suits its moisture (0 dry
+    to 1 wet) and slope. The species stay those of the base mix; only their shares change."""
+    out = {}
+    for sp, w in base.items():
+        wet, steep = HABITAT.get(sp, (0.0, 0.0))
+        out[sp] = w * math.exp(wet * (moisture - 0.35) * 2.5 + steep * min(slope_deg, 30.0) / 15.0)
+    return out
+
+
 # ---------------------------------------------------------------- geometry helpers
 
 def point_in_polygon(x: float, y: float, poly: Polygon) -> bool:
@@ -110,11 +130,12 @@ def _placement(rng, x, y, scale):
 
 def scatter(poly: Polygon, species: dict[str, float], keys: dict[str, list[str]], rng: random.Random,
             min_dist: float, avoid: list[Rect] = (), margin: float = 1.0, scale=(0.85, 1.1),
-            max_points: int = 100_000) -> list[tuple[str, dict]]:
-    """Plants spread through a polygon (a park, a courtyard), species drawn by weight."""
+            max_points: int = 100_000, site=None) -> list[tuple[str, dict]]:
+    """Plants spread through a polygon (a park, a courtyard), species drawn by weight. site(x, y), when
+    given, returns the weights for that spot (see habitat_weights)."""
     out = []
     for x, y in poisson_disk(poly, min_dist, rng, avoid=avoid, margin=margin, max_points=max_points):
-        sp = pick(rng, species)
+        sp = pick(rng, species if site is None else site(x, y, species))
         out.append((rng.choice(keys[sp]), _placement(rng, x, y, rng.uniform(*scale))))
     return out
 
