@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from .generate import TownSpec
 from .streets import StreetSettings
 from .terrain import RELIEF, TerrainSettings
+from .vegetation import PALETTES
 from .waterfront import WaterfrontSettings
 
 Direction = Literal["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"]
@@ -115,11 +116,27 @@ class Streetscape(BaseModel):
                             "parks get railings with any choice but none. auto: low stone walls in old, organic "
                             "districts, hedges and picket fences in suburbs and grids; fences, hedges, walls: "
                             "that one everywhere.")
+    hedges: Literal["box", "plant"] = Field(
+        "box", description="How garden hedges are drawn: box (plain clipped green blocks, cheapest) or plant "
+                           "(clipped hedges with leaves from the plant generator, instanced along each frontage). "
+                           "Only matters when boundaries can be hedges.")
     square: Literal["none", "plain", "fountain", "monument", "market"] = Field(
         "none", description="A main square: the old-centre block nearest the centre (1,200-6,500 m2 of land) is "
                             "paved and ringed with trees and lamps instead of built on. plain: just that; "
                             "fountain: a stone fountain in the middle with benches round it; monument: an obelisk "
                             "on steps with benches round it; market: rows of market stalls.")
+
+
+class Planting(BaseModel):
+    palette: Literal["temperate", "flowering", "orchard", "mediterranean", "alpine"] = Field(
+        "temperate", description="Which trees and shrubs the town has. temperate: oaks, maples, birches, poplars, "
+                                 "willows and pines, as always; flowering: cherry street trees, lilac and hydrangea in "
+                                 "gardens and parks; orchard: apple and cherry trees in gardens, parks and woods; "
+                                 "mediterranean: olive, cypress and palm streets and parks, pine and olive woods; "
+                                 "alpine: spruce and pine parks and woods, birch and maple streets.")
+    season: Optional[Literal["spring", "summer", "autumn", "winter"]] = Field(
+        None, description="Time of year of every plant: spring blossom, autumn colours, bare deciduous trees in "
+                          "winter; null = summer foliage, as before. Lawns and the ground do not change.")
 
 
 class CitySpec(BaseModel):
@@ -140,6 +157,9 @@ class CitySpec(BaseModel):
                                    "unless the description mentions a harbour, port, quay, seafront or promenade.")
     streetscape: Streetscape = Field(default_factory=Streetscape, description="Street furniture, garden "
                                      "boundaries and a main square; none unless the description mentions them.")
+    planting: Planting = Field(default_factory=Planting, description="Tree and shrub species and the season; "
+                               "temperate summer unless the description names a climate, region, orchards, "
+                               "blossom or a season.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -205,8 +225,13 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     bridges = None if spec.river.bridges == "plain" or not spec.river.present else spec.river.bridges
     sc = spec.streetscape.model_dump()
     streetscape = None if sc == Streetscape().model_dump() else sc
+    if streetscape is not None and streetscape["hedges"] == "box":
+        streetscape.pop("hedges")                # as before plant hedges existed
+    plants = dict(PALETTES[spec.planting.palette])
+    if spec.planting.season:
+        plants["plant_season"] = spec.planting.season
     return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats, waterfront=wf,
-                    bridges=bridges, streetscape=streetscape)
+                    bridges=bridges, streetscape=streetscape, **plants)
 
 
 def direction_of(bearing_rad: float) -> str:

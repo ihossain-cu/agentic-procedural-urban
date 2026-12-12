@@ -458,6 +458,25 @@ def ring_runs(poly: Polygon, inset: float, gate_every: float = 60.0) -> list[tup
     return out
 
 
+def hedge_pieces(a: Point, b: Point) -> list[tuple[str, dict]]:
+    """A run of hedge from a to b as instances of the flora hedge meshes (urban.meshes.hedge_meshes): the run
+    split into equal pieces of at most 4 m, each the nearest stock length (pieces overlap or part by at most
+    12 cm)."""
+    from .meshes import HEDGE_LENGTHS
+
+    L = dist(a, b)
+    if L < HEDGE_LENGTHS[0]:
+        return []
+    n = max(1, math.ceil(L / HEDGE_LENGTHS[-1]))
+    piece = L / n
+    stock = min(HEDGE_LENGTHS, key=lambda x: (abs(x - piece), x))
+    rot = math.degrees(heading(a, b))
+    u = unit(heading(a, b))
+    return [(f"hedge_{stock:.2f}", {"x": round(a[0] + u[0] * piece * (i + 0.5), 2),
+                                    "y": round(a[1] + u[1] * piece * (i + 0.5), 2),
+                                    "rotation_deg": round(rot, 1), "scale": 1.0}) for i in range(n)]
+
+
 def boundary_kind(choice: str, regularity: float, rng: random.Random) -> str:
     """The boundary of one house lot. auto: low stone walls in the old, organic districts; hedges and
     picket fences in suburbs and planned grids."""

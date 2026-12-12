@@ -51,6 +51,14 @@ How description words map to the specification:
   "stone walls", "walled gardens" -> walls; "front gardens", "fenced yards" without saying how -> auto;
   square: "main square", "town square", "piazza", "plaza" -> plain; "fountain" -> fountain; "statue",
   "monument", "war memorial", "obelisk" -> monument; "market square", "market place" -> market
+  hedges: "box" unless the description asks for realistic, detailed or leafy hedges -> plant
+- planting (leave palette temperate and season null unless the description names a climate, region, orchards,
+  blossom or a time of year): "Mediterranean", "Tuscan", "Provençal", "olive groves", "cypress-lined" ->
+  palette mediterranean; "orchards", "fruit trees", "apple country", "cider village" -> orchard; "blossom",
+  "flowering", "garden city", "cherry trees", "lilacs" -> flowering; "alpine", "mountain village", "pine forest",
+  "spruce" -> alpine;
+  season: "spring", "in blossom" -> spring; "autumn", "fall", "autumn colours" -> autumn; "winter", "snowy",
+  "bare trees" -> winter; "summer" -> summer; otherwise null
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""
 

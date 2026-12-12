@@ -419,6 +419,41 @@ Limitations, stated plainly:
 - **No boundaries on the side and back edges of lots.** Only the street front is fenced. Corner lots are fenced on their main frontage only.
 - **Rendered on crops in the container only.** The figures were checked in Blender 5.0 (`bpy`) with Workbench and Eevee. Cycles and the full-town default cameras were not checked with furniture.
 
+## Planting palettes, seasons and plant hedges
+
+![The same street in five plantings](docs/planting_street.png)
+
+*Seed 0, the same house front at eye level, full-detail plants, Blender 5.3.1 Workbench (the `bpy` module, in the container). Top left is the town as before (temperate summer, box hedges); the others set `planting` and `streetscape.hedges: plant`.*
+
+Two new settings, both off by default. With the defaults the scene JSON is byte-identical to before (checked on a default town, a fully furnished textured town and a wooded valley town with real flora plants, and by the recorded hashes in `tests/data`):
+
+- **`CitySpec.planting.palette`** (temperate, flowering, orchard, mediterranean, alpine) picks the species of the street trees, parks, park shrubs, gardens, river banks and woods (`urban.vegetation.PALETTES`). `temperate` is the mix towns have always had. `flowering` gives cherry street trees and lilac and hydrangea in gardens and parks. `orchard` puts apple and cherry trees in gardens, parks and woods. `mediterranean` gives olive, cypress and palm streets and parks, pampas by the river, and pine, olive and cypress woods. `alpine` gives spruce and pine parks and woods. The layout is the same: only the species drawn at each planting spot change, so every building stays where it was (tested). The new species have habitat weights for terrain towns: olives and cypresses favour dry slopes, spruce cool steep ground, bamboo and pampas wet ground.
+- **`CitySpec.planting.season`** (null, spring, summer, autumn, winter) draws every plant variety in that season, using flora 0.7: blossom in spring, autumn colours, bare deciduous trees in winter. The plants keep the same positions, sizes and seeds in every season (tested). The ground and lawns do not change colour.
+- **`streetscape.hedges`** (box, plant). `box` is the plain green slab hedge as before. `plant` replaces it with clipped hedges from flora (`urban.meshes.hedge_meshes`): 13 shared meshes, 1 to 4 m long in 0.25 m steps, instanced along each frontage in equal pieces of the nearest stock length (pieces overlap or part by at most 12 cm). They stand on the lot's terrace like the box hedges and follow the town's plant detail: at low detail a hedge piece is 6 to 24 faces, and at full detail it has a clipped leaf shell.
+
+**Measured cost** (seed 0, real flora plants, including building the plant meshes):
+
+| | instances | faces | layout time |
+|---|---|---|---|
+| default | 904 | 758 k | 0.90 s |
+| mediterranean | 904 | 749 k | 0.79 s |
+| flowering, spring | 904 | 680 k | 1.14 s |
+| orchard, autumn | 904 | 694 k | 1.03 s |
+| hill town, alpine, winter, some woods | 2,901 | 2.38 M | 1.96 s |
+| hedges as boxes | 904 | 758 k | 0.93 s |
+| hedges as plants (595 m) | 1,076 (+172 pieces) | 762 k (+3.2 k) | 0.93 s |
+
+The planning-benchmark oracle is unchanged at 75 of 100 towns (re-run): no benchmark spec sets the new fields. No agent run was made with them. The planner prompt maps "Mediterranean", "olive groves" and "cypress-lined" to mediterranean, "orchards" and "fruit trees" to orchard, "blossom" and "garden city" to flowering, "alpine" and "spruce" to alpine, and seasons named in the description to `season`.
+
+**Versions.** Needs flora 0.7 (pinned in `requirements.txt` to the head of its pull request; move the pin to the merge commit once it is merged).
+
+Limitations:
+
+- **Seasons are on the plants only.** Lawns, parks and the countryside keep their summer colours, and there is no snow.
+- **Plant hedges only replace hedges along house fronts.** Parks keep their railings, and walls and fences are unchanged.
+- **`with_plant_detail` does not rebuild plant hedges.** They keep the detail the town was laid out with.
+- **Palettes are fixed lists.** There is no per-district planting, and the street species are not picked by street width.
+
 ## Materials and textures
 
 ![The same street: flat colours in Workbench, flat colours in Cycles, textured in Cycles](docs/materials_street.png)
@@ -436,7 +471,7 @@ The layout is unchanged by materials: same instances, positions, meshes and grou
 
 **Cost.** Generating the default town (seed 0) takes 0.86 s flat and 1.10 s with `style: auto` (building UVs for every design). Rendering the example street above (6 buildings, 7 full-detail trees, 1,100 px, 64 samples) takes 73 s in Cycles on the CPU, against 56 s with flat colours. A hill town of radius 250 m renders in Workbench in 2.5 s either way, with 0 pixels different.
 
-**Versions.** Needs pba 0.4 and flora 0.6 (pinned in `requirements.txt`). The three `blender/pbr_materials.py` files must be the same, which a test checks when the generators are installed side by side.
+**Versions.** Needs pba 0.4 and flora 0.7 (pinned in `requirements.txt`). The three `blender/pbr_materials.py` files must be the same, which a test checks when the generators are installed side by side.
 
 **Limitations.** Patterns are procedural only (no image textures). Leaf cards have no alpha cut-outs. Materials show only in Eevee and Cycles; the `top` plan view stays flat on purpose.
 
