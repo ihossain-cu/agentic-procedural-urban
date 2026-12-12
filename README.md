@@ -381,6 +381,45 @@ Limitations, stated plainly:
 - **River-bank strips at the mouth** reach 50–100 m out into the sea in some towns (seen in the Blender renders). This predates the waterfront and is not fixed here.
 - **A bias at junctions** (found while building this, not fixed here): when the streets are graded, every junction's target height is raised to the river's water level at the nearest point of the river plus 1.2 m, however far away the junction is. In one coastal town (seed 5) this lifted junctions about 400 m from the river by up to 5 m. Harbour-street junctions are exempt. Fixing it for every street would change the recorded terrain towns, so it is left for a separate change.
 
+## Street furniture and squares
+
+![Street furniture and squares](docs/streetscape.png)
+
+*Top: plan view of the fountain square in seed 0 (light paving, a ring of trees, benches round the fountain, lamps and bollards as dots); the same square at eye level; the market square in seed 3. Bottom: the market square from above; the monument square in a hill town (seed 6); the fountain square with stone materials in Eevee. The other five are Blender 5.0 renders (the `bpy` module, in the container), Workbench unless noted, of crops of the town round the square.*
+
+`CitySpec.streetscape` has three settings, each `none` by default. With all three at `none` the scene JSON is byte-identical to before (the recorded hashes in `tests/data` still pass):
+
+- **`furniture`** (none, some, full). `some` puts street lamps on the main roads and in the old town, on both sides of the street. `full` puts them on every street (local streets on one side, alternating from street to street), and adds benches along the inside of parks, along a promenade or quay facing the sea, and round the square, plus bollards every 4 m along the square's edge. Leftover plazas with at least 700 m² and room for it get a tree and two benches. Lamps stand on the kerb line, half-way between the street trees, at least 1.5 m from any tree. In old, organic districts (regularity under 0.3, within 0.75 of the town radius) they are 3.9 m cast-iron lanterns. Elsewhere they are 7 m street lights with an arm out over the street.
+- **`boundaries`** (none, auto, fences, hedges, walls). These run along the front of every house garden, 0.25 m inside the lot, with a 1.4 m gap in line with the front door. `auto` gives low stone walls (0.9 m) in old, organic districts, and hedges (1.1 m) or picket fences (1.0 m) in suburbs and grids. Parks get 1.1 m railings with a gate in the middle of each edge, whichever option is chosen.
+- **`square`** (none, plain, fountain, monument, market). The old-centre block nearest the centre with 1,200 to 6,500 m² of land (a mixed block if the centre has none) is paved instead of built on. It gets trees every 10 m round its edge and a lantern in each corner. The centrepiece goes at the point furthest from the edges: an 8 m octagonal fountain or an 11 m obelisk on steps, each with six benches facing it, or rows of market stalls in three colours, back to back across 4 m aisles.
+
+Lamps, benches, bollards, the fountain, the monument and the stalls are 9 shared meshes (20 to 108 faces each) placed as instances. Fences, walls, hedges and railings follow each lot and the ground, so they are one world-coordinate mesh (`source.kind` "boundaries") in `Town.terrain`, like the bridges. No new scene keys were needed. New material roles (`metal`, `light`, `wood`, `stone`, `plinth`, `water`, `leaf`, `fence`, `railing`, `canvas`) have flat colours for Workbench. Textured towns also get UVs and `pbr` descriptors (metal at metallic 0.8, glass, wood, stone, leaf) through `texture_terrain`.
+
+**Terrain.** The square is one plane fitted to the streets round it, as parks are. Every piece of furniture stands on top of the paving under it: the sidewalk, square, park, plaza, quay or promenade, with its layer offset, else on the ground mesh (tested to within 5 cm). Boundaries stand on each lot's terrace, and park railings on the park's plane.
+
+**Determinism and layout.** Furniture and boundaries draw from their own random numbers after the layout, so turning them on adds instances but moves no building or tree (tested). A square is the exception: its block is no longer split into lots, so the lots after it in the loop draw different random details.
+
+**Agents.** The LLM picks the three words. The planner prompt maps "gas lamps" and "street lamps" to `some`, "benches" and "pedestrian-friendly" to `full`, "picket fences", "hedgerows" and "walled gardens" to boundaries, and "town square", "fountain", "war memorial" and "market place" to the square. Every size, spacing and position comes from code (`urban/furniture.py`). The measurements carry `streetscape` counts (lamps, lanterns, benches, bollards, stalls, boundary metres by kind, square area). `compare_to_spec` notes a square that found no block, or furniture that placed no lamps. The critic is told how to fix them: a larger `old_town_size` or `block_size` gives the centre bigger blocks.
+
+**Measured cost** (seeds 0–3, with the plant meshes already built; everything on, fountain square):
+
+| | instances | faces | layout time |
+|---|---|---|---|
+| flat, before | 1,224–2,043 | 1.03–1.82 M | 0.47 s |
+| flat, streetscape on | 1,446–2,336 (+170 to +290) | 1.05–1.83 M (+12 to +15 k) | 0.59 s |
+| hill town, before | 805–1,497 | 0.67–1.27 M | 0.96 s |
+| hill town, streetscape on | 979–1,740 (+170 to +245) | 0.68–1.27 M | 1.01 s |
+
+Seed 0 with everything on has 145 lamps (64 of them lanterns), 18 benches, 42 bollards, 1,984 m of boundary (311 m wall, 513 m hedge, 440 m fence, 720 m railing) and 12,152 furniture and boundary faces. The planning-benchmark oracle is unchanged at 75 of 100 towns: no benchmark spec sets a streetscape. No agent run was made with the new fields.
+
+Limitations, stated plainly:
+
+- **Workbench shades the square dark at eye level.** It is light in plan views and in Eevee. This is Workbench's lighting of a large flat surface seen at a grazing angle, not the paving colour.
+- **Lamps are sparse on short streets.** A street edge shorter than 22 m gets no trees and no lamps, as before. Old-town streets are cut into many short edges, so their lamps are uneven.
+- **One square per town, and a simple one.** There are no paths across parks or squares, and no café tables, kiosks, statues of figures or bandstands. Stalls are always in the same four rows round the middle.
+- **No boundaries on the side and back edges of lots.** Only the street front is fenced. Corner lots are fenced on their main frontage only.
+- **Rendered on crops in the container only.** The figures were checked in Blender 5.0 (`bpy`) with Workbench and Eevee. Cycles and the full-town default cameras were not checked with furniture.
+
 ## Materials and textures
 
 ![The same street: flat colours in Workbench, flat colours in Cycles, textured in Cycles](docs/materials_street.png)
@@ -584,6 +623,7 @@ urban/terrain.py       heightfield (noise, erosion, river valley, moisture) and 
 urban/waterfront.py    coastal waterfronts: shoreline, harbour street, quay or promenade, quay and sea walls
 urban/harbour.py       harbour basins: site, dredged floor, breakwater and jetties
 urban/bridges.py       bridge structures: beam (slab, piers, parapets) and arch (stone arches, spandrels)
+urban/furniture.py     street furniture, garden boundaries and the main square: meshes and placement
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
@@ -605,5 +645,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
 - **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts.
 - **Waterfronts (done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, beam or arch bridges, a harbour basin with a breakwater and jetties, waterfront measurements and notes, and two waterfront descriptions in the benchmark. Next: an agent run on t05, t07 and t08, and fixing the river-bank strips that reach out into the sea at a river mouth.
+- **Street furniture and squares (done):** lamps, benches, bollards, garden walls, hedges, fences and park railings, and a main square with a fountain, a monument or a market. Next: paths through parks and squares, and more kinds of centrepiece.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.
