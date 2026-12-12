@@ -1,7 +1,7 @@
 {
  "coastal_east_3": {
   "ground_roles": {
-   "bank": 85,
+   "bank": 79,
    "centre": 47,
    "local": 254,
    "main": 119,
@@ -14,9 +14,9 @@
    "water": 43
   },
   "ground_sum": [
-   -834502.0,
-   -216852.4,
-   122887.7
+   -837515.0,
+   -219205.0,
+   122851.1
   ],
   "instance_sum": [
    -96643.6,
@@ -90,7 +90,7 @@
  },
  "coastal_south_0": {
   "ground_roles": {
-   "bank": 85,
+   "bank": 78,
    "centre": 20,
    "local": 161,
    "main": 128,
@@ -103,9 +103,9 @@
    "water": 43
   },
   "ground_sum": [
-   490392.3,
-   784782.0,
-   130986.2
+   486603.3,
+   788189.0,
+   130946.9
   ],
   "instance_sum": [
    55527.3,
@@ -183,7 +183,7 @@
  },
  "coastal_south_steep_5": {
   "ground_roles": {
-   "bank": 83,
+   "bank": 78,
    "centre": 40,
    "local": 180,
    "main": 134,
@@ -198,9 +198,9 @@
    "water": 42
   },
   "ground_sum": [
-   739285.6,
-   860595.0,
-   311168.7
+   741286.4,
+   862842.9,
+   311126.5
   ],
   "instance_sum": [
    112086.5,
