@@ -19,6 +19,7 @@ from urban.waterfront import LAYOUT, QUAY_TOP
 from tests.test_urban import FAKE_PLANTS
 
 DATA = Path(__file__).parent / "data" / "terrain_scene_sha256.json"
+SIGS = Path(__file__).parent / "data" / "terrain_scene_signature.json"
 CASES = {
     "coastal_south_0": dict(seed=0, terrain=Terrain(kind="coastal", coast="south")),
     "coastal_east_3": dict(seed=3, terrain=Terrain(kind="coastal", coast="east")),
@@ -33,6 +34,36 @@ def scene_hash(town) -> str:
     return hashlib.sha256(json.dumps(town.scene(), sort_keys=True).encode()).hexdigest()
 
 
+def signature(town) -> dict:
+    """What the scene holds, summed: counts of every kind of thing, and coordinate sums rounded to 0.1 m.
+    It survives floats that differ in the last bit between machines (numpy, scipy or libm builds), which
+    change the exact hash, but not a changed layout, a moved building or a reshaped ground."""
+    sc = town.scene()
+    roles: dict = {}
+    pts = []
+    for g in sc["ground"]:
+        roles[g["role"]] = roles.get(g["role"], 0) + 1
+        pts += [[p[0], p[1], (p[2] if len(p) == 3 else 0.0) + g["z"]] for p in g["points"]]
+    keys: dict = {}
+    for i in sc["instances"]:
+        keys[i["key"]] = keys.get(i["key"], 0) + 1
+    inst = np.array([[i["placement"]["x"], i["placement"]["y"], i["placement"].get("z", 0.0)] for i in sc["instances"]])
+    terrain = [(m["source"]["kind"], len(m["faces"]), np.array(m["verts"], dtype=float).sum(0)) for m in sc.get("terrain", [])]
+    r = lambda v: [round(float(x), 1) for x in v]
+    return {"instances": keys, "ground_roles": roles,
+            "instance_sum": r(inst.sum(0)) if len(inst) else [], "ground_sum": r(np.array(pts).sum(0)),
+            "terrain": [[k, n, r(s)] for k, n, s in terrain]}
+
+
+def _same_signature(a: dict, b: dict, tol: float = 0.5) -> bool:
+    """Equal counts; sums within tol metres (a sum over thousands of 3-decimal values drifts a little)."""
+    if a["instances"] != b["instances"] or a["ground_roles"] != b["ground_roles"] or len(a["terrain"]) != len(b["terrain"]):
+        return False
+    close = lambda u, v: len(u) == len(v) and all(abs(x - y) <= tol for x, y in zip(u, v))
+    return (close(a["instance_sum"], b["instance_sum"]) and close(a["ground_sum"], b["ground_sum"])
+            and all(x[:2] == y[:2] and close(x[2], y[2]) for x, y in zip(a["terrain"], b["terrain"])))
+
+
 def make(**kw):
     spec = to_town_spec(CitySpec(**kw))
     town, parts = make_generated_town(spec, plants=FAKE_PLANTS)
@@ -40,14 +71,23 @@ def make(**kw):
 
 
 def test_towns_without_a_waterfront_are_unchanged():
-    """Terrain towns recorded before waterfronts existed (tests/data/terrain_scene_sha256.json)."""
+    """Terrain towns recorded before waterfronts existed (tests/data/terrain_scene_sha256.json). The exact
+    hash holds on the machine that recorded it; elsewhere the last bit of a float can differ (another numpy,
+    scipy or libm), so the scene's signature (counts and rounded coordinate sums) must match instead."""
     ref = json.loads(DATA.read_text())
-    assert set(ref) == set(CASES)
+    sigs = json.loads(SIGS.read_text())
+    assert set(ref) == set(CASES) == set(sigs)
     for name, kw in CASES.items():
         assert CitySpec(**kw).waterfront.kind == "none" and to_town_spec(CitySpec(**kw)).waterfront is None
         town, _, _ = make(**kw)
-        assert scene_hash(town) == ref[name], f"{name} changed"
+        if scene_hash(town) != ref[name]:
+            assert _same_signature(signature(town), sigs[name]), f"{name} changed"
         assert "waterfront" not in town.stats
+
+
+def test_signature_tells_towns_apart(quay, plain):
+    a, b = signature(quay[0]), signature(plain[0])
+    assert _same_signature(a, a) and not _same_signature(a, b)
 
 
 @pytest.fixture(scope="module")
