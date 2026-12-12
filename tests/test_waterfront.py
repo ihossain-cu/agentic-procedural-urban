@@ -71,8 +71,9 @@ def make(**kw):
 
 
 def test_towns_without_a_waterfront_are_unchanged():
-    """Terrain towns recorded before waterfronts existed (tests/data/terrain_scene_sha256.json). The exact
-    hash holds on the machine that recorded it; elsewhere the last bit of a float can differ (another numpy,
+    """Terrain towns recorded before waterfronts existed (tests/data/terrain_scene_sha256.json). The three
+    coastal towns with a river were re-recorded once, when river-bank strips stopped at the shore: that
+    change removed only the 5-7 bank strips that lay out over the sea and nothing else. The exact hash holds on the machine that recorded it; elsewhere the last bit of a float can differ (another numpy,
     scipy or libm), so the scene's signature (counts and rounded coordinate sums) must match instead."""
     ref = json.loads(DATA.read_text())
     sigs = json.loads(SIGS.read_text())
@@ -280,3 +281,19 @@ def test_waterfront_layout_time():
     t = time.time()
     make(**kw)
     assert time.time() - t < 2.0
+
+
+@pytest.mark.parametrize("kind", ["none", "promenade", "quay", "harbour"])
+def test_river_banks_stop_at_the_shore(kind):
+    """The green bank strips beside the river end where the land does (and, with a waterfront, at the
+    quay or sea wall), instead of running out over the sea."""
+    for seed, coast in ((0, "south"), (3, "east")):
+        town, parts, _ = make(seed=seed, terrain=Terrain(kind="coastal", coast=coast), waterfront=Waterfront(kind=kind))
+        plan = parts["plan"]
+        hf = plan.terrain[0]
+        banks = [g for g in town.ground if g["role"] == "bank"]
+        assert len(banks) > 40                                   # the banks are still there inland
+        for g in banks:
+            for p in g["points"]:
+                assert hf(p[0], p[1]) >= SEA
+                assert plan.waterfront is None or not plan.waterfront.beyond_wall((p[0], p[1]))
