@@ -35,6 +35,10 @@ VALLEY_RISE = 0.5          # a valley's sides stand this share of the relief abo
 SEA_MIN = 0.1              # a coastal town has at least this share of sea inside its edge (seen: 0.2 or more)
 SEA_OFF = 50               # the sea may lie this far (deg) from the asked direction
 STEEP_STREETS = 0.06       # share of street length over 15% grade above which streets are too steep (seen: 0.055 at most)
+# Waterfronts, calibrated on coastal towns (seeds 0-11 set these; tests check seeds 12-23, every kind):
+SHORE_NEAR = 20.0          # a stretch of shore is reached when a street or quay comes this close (m)
+SHARE_MIN = 0.3            # a waterfront reaches at least this share of the shore in town (seen: 0.40-1.00;
+                           # with none, 0.00-0.42, so the measure tells a missing waterfront only when clear)
 
 def _mid(sec) -> float:
     return sec["from"] + ((sec["to"] - sec["from"]) % (2 * math.pi)) / 2
@@ -97,7 +101,66 @@ def measure_town(town, parts) -> dict:
         "buildings": st.get("buildings", 0), "plants": st.get("plants", 0), "malls": st.get("buildings mall", 0),
         "land_use": st.get("land_use", {}), "districts": districts,
         "terrain": measure_terrain(town, plan),
+        **({"waterfront": wf} if (wf := measure_waterfront(town, plan)) is not None else {}),
     }
+
+
+def measure_waterfront(town, plan) -> dict | None:
+    """How a coastal town meets the sea; None for other towns. shore_reach_m: median distance from the
+    shore inside the town edge (land cells next to the sea, the river mouth left out) to the nearest street
+    edge, quay or promenade; waterfront_share: the share of that shore within SHORE_NEAR of one; kind, and
+    for a harbour its basin, breakwater and jetties, from the generated town."""
+    if plan.terrain is None or "sea_share_in_town" not in town.stats.get("terrain", {}):
+        return None
+    import numpy as np
+
+    from .geom2d import point_in_polygon
+    from .streets import WIDTH
+    from .terrain import SEA
+
+    hf, _, d_river = plan.terrain
+    X, Y = hf.grid()
+    land = hf.h >= SEA
+    sea = ~land
+    wet = np.zeros_like(land)
+    wet[1:] |= sea[:-1]
+    wet[:-1] |= sea[1:]
+    wet[:, 1:] |= sea[:, :-1]
+    wet[:, :-1] |= sea[:, 1:]
+    shore = land & wet
+    if d_river is not None:
+        shore &= d_river > plan.settings.river_width / 2 + 20.0
+    pts = np.c_[X[shore], Y[shore]]
+    pts = pts[[point_in_polygon(x, y, plan.boundary) for x, y in pts]] if len(pts) else pts
+    st = town.stats.get("waterfront") or {}
+    out = {"kind": st.get("kind", "none")}
+    if "harbour" in st:
+        h = st["harbour"]
+        out.update(harbour_basin_m=h["basin_m"], breakwater_m=h["breakwater_m"], jetties=h["jetties"])
+    if not len(pts):
+        return {**out, "shore_reach_m": None, "waterfront_share": 0.0}
+    g = plan.graph
+    segs, half = [], []
+    for (a, b), k in sorted(g.kind.items()):
+        segs.append((*g.nodes[a], *g.nodes[b]))
+        half.append(WIDTH[k] / 2)
+    for gr in town.ground:
+        if gr["role"] in ("quay", "promenade"):
+            ring = gr["points"]
+            for p, q in zip(ring, ring[1:] + ring[:1]):
+                segs.append((p[0], p[1], q[0], q[1]))
+                half.append(0.0)
+    S, H = np.array(segs, dtype=float), np.array(half)
+    A, AB = S[:, :2], S[:, 2:] - S[:, :2]
+    L2 = np.maximum((AB ** 2).sum(1), 1e-12)
+    near = np.empty(len(pts))
+    for i in range(0, len(pts), 256):
+        P = pts[i:i + 256, None, :]
+        t = np.clip(((P - A) * AB).sum(-1) / L2, 0.0, 1.0)
+        d = np.sqrt(((P - (A + t[..., None] * AB)) ** 2).sum(-1)) - H
+        near[i:i + 256] = np.maximum(d.min(1), 0.0)
+    return {**out, "shore_reach_m": round(float(np.median(near)), 1),
+            "waterfront_share": round(float((near <= SHORE_NEAR).mean()), 2)}
 
 
 def measure_terrain(town, plan) -> dict | None:
@@ -207,7 +270,27 @@ def compare_to_spec(spec: CitySpec, m: dict) -> list[str]:
         notes.append(f"{m['main_roads']} main roads instead of {spec.main_roads}.")
     if spec.parks > 0 and m["parks"] == 0:
         notes.append("No park was placed; there may be no suitable mid-sized block away from the main roads.")
-    return notes + terrain_notes(spec, m.get("terrain"))
+    return notes + terrain_notes(spec, m.get("terrain")) + waterfront_notes(spec, m.get("waterfront"))
+
+
+def waterfront_notes(spec: CitySpec, w: dict | None) -> list[str]:
+    """Plain-language differences between the waterfront asked for and the one generated. A coastal town
+    asked for no waterfront gets no note: its shore_reach_m is in the measurements for the critic."""
+    want = spec.waterfront.kind
+    if want == "none" or w is None:
+        return []
+    name = {"promenade": "a promenade", "quay": "a quay", "harbour": "a harbour"}[want]
+    if w["kind"] == "none":
+        return [f"{name.capitalize()} was asked for, but no waterfront was built: the sea's edge does not run through "
+                f"the town. Move terrain.coast or enlarge the radius so the shore lies inside the town."]
+    notes = []
+    if w["waterfront_share"] < SHARE_MIN:
+        notes.append(f"{name.capitalize()} was asked for, but only {w['waterfront_share']:.0%} of the shore inside the town "
+                     f"has a street or quay within {SHORE_NEAR:.0f} m (half the shore {w['shore_reach_m']:.0f} m or more away).")
+    if want == "harbour" and not w.get("harbour_basin_m"):
+        notes.append("A harbour was asked for, but no stretch of quay is long enough for a basin; the river mouth or the "
+                     "town edge cuts the quay short.")
+    return notes
 
 
 def terrain_notes(spec: CitySpec, t: dict | None) -> list[str]:

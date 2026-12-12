@@ -67,8 +67,9 @@ Revision strategies, in order of preference:
   terrain.relief or bring the river closer to the centre (river.distance_from_centre); the sea in the wrong
   place: correct terrain.coast; streets that come out too steep or too few on a hillside: lower
   terrain.relief
-- a coastal town that stops short of the sea, or a harbour, quay or seafront the description asks for that
-  is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore; harbour
+- a coastal town that stops short of the sea (measurements.waterfront: shore_reach_m is the median distance
+  from the shore to the nearest street or quay, waterfront_share the share of the shore within 20 m of one),
+  or a harbour, quay or seafront the description asks for that is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore; harbour
   adds a basin with a breakwater and jetties, beside the river mouth if there is one)
 - never change materials to fix the plan: they do not show in the plan view or the measurements
 - only as a last resort, change seed (the random details)

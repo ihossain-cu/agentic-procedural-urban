@@ -196,3 +196,52 @@ def test_textured_harbour_gets_uvs_and_materials():
         m = _mesh(town, kind)
         assert len(m["uvs"]) == len(m["faces"])
         assert all("pbr" in mat for mat in m["materials"])
+
+
+# ------------------------------------------------------------------ measurements and notes
+
+def _coastal(seed, kind):
+    coasts = ["south", "east", "west", "north", "south-east", "north-west"]
+    kw = dict(seed=seed, terrain=Terrain(kind="coastal", coast=coasts[seed % 6], relief=["gentle", "moderate", "steep"][seed % 3]))
+    if seed % 4 == 2:
+        kw["river"] = River(present=False)
+    return make(kind=kind, **kw)
+
+
+@pytest.mark.parametrize("kind", ["none", "promenade", "quay"])
+def test_waterfront_share_is_calibrated_on_held_out_towns(kind):
+    """SHARE_MIN was set on seeds 0-11; on seeds 12-23 every waterfront reaches it and gets no note."""
+    from urban.measure import SHARE_MIN, compare_to_spec, measure_town
+    shares, reach = [], []
+    for seed in range(12, 24, 2):
+        town, parts, _ = _coastal(seed, kind)
+        w = measure_town(town, parts)["waterfront"]
+        assert w["kind"] == kind
+        shares.append(w["waterfront_share"])
+        reach.append(w["shore_reach_m"])
+        spec = CitySpec(seed=seed, terrain=Terrain(kind="coastal", coast="south"), waterfront=Waterfront(kind=kind))
+        assert not [n for n in compare_to_spec(spec, measure_town(town, parts)) if "shore" in n]
+    if kind == "none":
+        assert np.median(reach) > 30                          # the town stops short of the sea
+    else:
+        assert min(shares) >= SHARE_MIN and np.median(reach) < 20
+
+
+def test_waterfront_notes_say_what_is_missing():
+    from urban.measure import waterfront_notes
+    spec = CitySpec(terrain=Terrain(kind="coastal", coast="south"), waterfront=Waterfront(kind="harbour"))
+    assert waterfront_notes(spec, {"kind": "harbour", "harbour_basin_m": 170, "waterfront_share": 0.9, "shore_reach_m": 3}) == []
+    notes = waterfront_notes(spec, {"kind": "none", "waterfront_share": 0.05, "shore_reach_m": 80})
+    assert len(notes) == 1 and "no waterfront was built" in notes[0]
+    notes = waterfront_notes(spec, {"kind": "harbour", "waterfront_share": 0.2, "shore_reach_m": 45})
+    assert len(notes) == 2 and "only 20% of the shore" in notes[0] and "basin" in notes[1]
+    assert waterfront_notes(CitySpec(terrain=Terrain(kind="coastal", coast="south")), {"kind": "none"}) == []
+
+
+def test_only_coastal_towns_measure_a_waterfront(harbour):
+    from urban.measure import measure_town
+    town, parts, _ = harbour
+    w = measure_town(town, parts)["waterfront"]
+    assert w["kind"] == "harbour" and w["jetties"] == 3 and w["harbour_basin_m"] == 170
+    flat, fparts = make_generated_town(to_town_spec(CitySpec(seed=0)), plants=FAKE_PLANTS)
+    assert "waterfront" not in measure_town(flat, fparts)

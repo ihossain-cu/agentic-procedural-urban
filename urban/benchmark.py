@@ -80,6 +80,7 @@ CASES = [
      "intent": {"river": True, "radius": (580, 900), "no_grid": True}},
 ]
 # Terrain descriptions, kept as their own group so the 20 town cases and their reported numbers stay as they were.
+# t07 and t08 (and t05's waterfront point) came with waterfronts.
 TERRAIN_CASES = [
     {"id": "t01", "prompt": "a hill town crowned by its old market place, with a river in the valley below",
      "intent": {"river": True, "terrain": {"kind": "hill_town"}}},
@@ -90,9 +91,13 @@ TERRAIN_CASES = [
     {"id": "t04", "prompt": "a mill town in a steep, wooded river valley",
      "intent": {"river": True, "terrain": {"kind": "valley", "relief": "steep", "woodland": True}}},
     {"id": "t05", "prompt": "a harbour town on the south coast, where a river meets the sea",
-     "intent": {"river": True, "terrain": {"kind": "coastal", "coast": "south"}}},
+     "intent": {"river": True, "terrain": {"kind": "coastal", "coast": "south"}, "waterfront": "harbour"}},
     {"id": "t06", "prompt": "a seaside town looking east over the sea, with no river",
      "intent": {"river": False, "terrain": {"kind": "coastal", "coast": "east"}}},
+    {"id": "t07", "prompt": "a fishing port on the west coast with a harbour, where a river crossed by old stone bridges reaches the sea",
+     "intent": {"river": True, "terrain": {"kind": "coastal", "coast": "west"}, "waterfront": "harbour", "bridges": "arch"}},
+    {"id": "t08", "prompt": "a seaside resort facing south, with a long promenade above a sandy beach and no river",
+     "intent": {"river": False, "terrain": {"kind": "coastal", "coast": "south"}, "waterfront": "promenade"}},
 ]
 GROUPS = {"towns": CASES, "terrain": TERRAIN_CASES, "all": CASES + TERRAIN_CASES}
 
@@ -143,6 +148,10 @@ def spec_checks(spec: dict, intent: dict) -> dict[str, bool]:
             out["coast"] = bool(t.get("coast")) and _near(t["coast"], want["coast"])
         if want.get("woodland"):
             out["woodland"] = t.get("woodland", "none") != "none"
+    if "waterfront" in intent:
+        out["waterfront"] = (spec.get("waterfront") or {}).get("kind", "none") == intent["waterfront"]
+    if "bridges" in intent:
+        out["bridges"] = spec["river"].get("bridges", "plain") == intent["bridges"]
     return out
 
 
@@ -166,6 +175,10 @@ def intended_spec(final: dict, intent: dict) -> CitySpec:
             ok = [f for f, a in FLOW.items() if _axis_gap(a, BEARING[t["coast"]]) <= 45]
             if data["river"]["flow"] not in ok:
                 data["river"]["flow"] = None          # judged against the intended coast, the river runs to the sea
+    if "waterfront" in intent:
+        data["waterfront"] = {"kind": intent["waterfront"]}
+    elif (data.get("terrain") or {}).get("kind") != "coastal":
+        data["waterfront"] = {"kind": "none"}         # judged on ground without a coast: no waterfront to judge
     return CitySpec.model_validate(data)
 
 
@@ -204,6 +217,10 @@ def ideal_spec(case: dict, seed: int = 0) -> dict:
         if t.pop("woodland", False):
             t["woodland"] = "wooded"
         data["terrain"] = t
+    if "waterfront" in it:
+        data["waterfront"] = {"kind": it["waterfront"]}
+    if "bridges" in it:
+        river["bridges"] = it["bridges"]
     return CitySpec.model_validate(data).model_dump(mode="json")
 
 
@@ -338,7 +355,7 @@ def main() -> None:
     r = sub.add_parser("run")
     r.add_argument("--configs", nargs="+", default=["full", "planner_only"], choices=list(CONFIGS))
     r.add_argument("--cases", nargs="*")
-    r.add_argument("--group", default="towns", choices=list(GROUPS), help="towns: the 20 town cases; terrain: the 6 terrain cases")
+    r.add_argument("--group", default="towns", choices=list(GROUPS), help="towns: the 20 town cases; terrain: the 8 terrain cases")
     r.add_argument("--limit", type=int)
     r.add_argument("--out", default="eval/results")
     r.add_argument("--workspace", default="workspace")
