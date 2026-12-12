@@ -445,7 +445,7 @@ Two new settings, both off by default. With the defaults the scene JSON is byte-
 
 The planning-benchmark oracle is unchanged at 75 of 100 towns (re-run): no benchmark spec sets the new fields. No agent run was made with them. The planner prompt maps "Mediterranean", "olive groves" and "cypress-lined" to mediterranean, "orchards" and "fruit trees" to orchard, "blossom" and "garden city" to flowering, "alpine" and "spruce" to alpine, and seasons named in the description to `season`.
 
-**Versions.** Needs flora 0.7 (pinned in `requirements.txt` to the head of its pull request; move the pin to the merge commit once it is merged).
+**Versions.** Needs flora 0.7 (pinned in `requirements.txt` to the head of plants PR 3; move the pin to its merge commit once it is merged).
 
 Limitations:
 
