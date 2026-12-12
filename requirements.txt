@@ -4,8 +4,8 @@
 #   pip install -e ../agentic-procedural-buildings -e ../agentic-procedural-plants
 # buildings 0.4.0 (pba): building types, textured materials and UVs
 agentic-procedural-buildings @ git+https://github.com/ihossain-cu/agentic-procedural-buildings@bc46cda5a1f86a2c98af0adbcf5ca6d461981624
-# plants 0.7.0 (flora): seasons, flowers and fruit, grasses, bamboo, hedges (plants PR 3 head; move to its merge commit)
-agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants@4b25766b0225218076649c5b57b6de581e5e2ac0
+# plants 0.7.0 (flora): seasons, flowers and fruit, grasses, bamboo, hedges (merged plants PRs 2 and 3)
+agentic-procedural-plants @ git+https://github.com/ihossain-cu/agentic-procedural-plants@3a199115eb0a1faaa79a025e1a91a37b31e0c98f
 pydantic>=2.7
 pillow>=10.0
 mcp>=2.0,<3
