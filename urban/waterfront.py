@@ -82,6 +82,13 @@ class Waterfront:
     def seaward(self, p: Point) -> bool:
         return point_in_polygon(p[0], p[1], self.sea_side)
 
+    def beyond_wall(self, p: Point) -> bool:
+        """Whether p lies seaward of the wall line (the quay wall or sea wall), past the end of the town's
+        own shore as well."""
+        if getattr(self, "_beyond", None) is None or self._beyond[0] is not self.edge:
+            self._beyond = (self.edge, _sea_polygon(self.edge, self.sea_side))
+        return point_in_polygon(p[0], p[1], self._beyond[1])
+
     def street_hit(self, p: Point, q: Point) -> Point | None:
         """Where segment p-q first crosses the harbour street, or None."""
         best = None
@@ -229,6 +236,16 @@ def plan_waterfront(ws: WaterfrontSettings, hf, d_river, river_half: float, boun
     b = (street[-1][0] + u1[0] * far, street[-1][1] + u1[1] * far)
     wf.sea_side = [a] + street + [b, (b[0] + s[0], b[1] + s[1]), (a[0] + s[0], a[1] + s[1])]
     return wf
+
+
+def _sea_polygon(line: list[Point], sea_side: Polygon) -> Polygon:
+    """The polygon on the sea side of a line along the shore: the line, carried on past both ends, then
+    closed far out at sea by the far corners of sea_side."""
+    far = dist(sea_side[0], sea_side[-1])                 # as far as sea_side reaches out to sea
+    u0, u1 = _unit(line[1], line[0]), _unit(line[-2], line[-1])
+    a = (line[0][0] + u0[0] * far, line[0][1] + u0[1] * far)
+    b = (line[-1][0] + u1[0] * far, line[-1][1] + u1[1] * far)
+    return [a] + list(line) + [b] + [sea_side[-2], sea_side[-1]]
 
 
 def _unit(p: Point, q: Point) -> Point:

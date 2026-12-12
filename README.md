@@ -265,7 +265,7 @@ Limitations, stated plainly:
 
 A coastal town can now reach the water (`urban/waterfront.py`). Without a waterfront its streets stop at the 1 m contour. Blocks are only the land that streets enclose, so the last row of streets never closes, and the town ends 30–100 m short of the sea. `CitySpec.waterfront.kind` changes that:
 
-- **none** (the default): as before. Coastal, hill and valley towns made before waterfronts existed are identical, byte for byte (`tests/test_waterfront.py` checks recorded hashes for six terrain towns).
+- **none** (the default): as before. Hill and valley towns made before waterfronts existed are identical, byte for byte (`tests/test_waterfront.py` checks recorded hashes for six terrain towns). Coastal towns with a river differ in one way: the green strips along the river banks now stop at the shore. They used to run 50–100 m out over the sea. That fix removed 5–7 strips per town and changed nothing else, and the three coastal hashes were re-recorded for it.
 - **quay:** a harbour street along the shore with a paved quay 10 m wide between it and the water. A vertical stone quay wall with a coping runs down below the sea floor, and the sea floor in front of it is dredged to −3 m.
 - **promenade:** a seafront street with a 6 m walk, a low sea wall and a sand beach below it.
 - **harbour:** the same quay, plus a sheltered basin in front of part of it with a rubble breakwater and timber jetties (below).
@@ -378,7 +378,6 @@ Limitations, stated plainly:
 - **The shore beyond the town is left natural.** The harbour street stops at the last street that meets it.
 - **One basin, one shape.** A harbour always has one basin of the same size and one L-shaped breakwater. The basin is not cut into the land, and there are no boats, cranes, slipways or moorings. On a strongly curved shore the breakwater's run along the shore comes out shorter or longer (145–181 m over six towns).
 - **The share measure overlaps a little.** Without a waterfront, up to 42% of the shore can lie within 20 m of a street on some seeds, and with one as little as 40%. So the note fires only below 30%, which catches a missing waterfront but not a weak one.
-- **River-bank strips at the mouth** reach 50–100 m out into the sea in some towns (seen in the Blender renders). This predates the waterfront and is not fixed here.
 - **A bias at junctions** (found while building this, not fixed here): when the streets are graded, every junction's target height is raised to the river's water level at the nearest point of the river plus 1.2 m, however far away the junction is. In one coastal town (seed 5) this lifted junctions about 400 m from the river by up to 5 m. Harbour-street junctions are exempt. Fixing it for every street would change the recorded terrain towns, so it is left for a separate change.
 
 ## Street furniture and squares
@@ -644,7 +643,7 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
 - **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts.
-- **Waterfronts (done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, beam or arch bridges, a harbour basin with a breakwater and jetties, waterfront measurements and notes, and two waterfront descriptions in the benchmark. Next: an agent run on t05, t07 and t08, and fixing the river-bank strips that reach out into the sea at a river mouth.
+- **Waterfronts (done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, beam or arch bridges, a harbour basin with a breakwater and jetties, waterfront measurements and notes, and two waterfront descriptions in the benchmark. Next: an agent run on t05, t07 and t08.
 - **Street furniture and squares (done):** lamps, benches, bollards, garden walls, hedges, fences and park railings, and a main square with a fountain, a monument or a market. Next: paths through parks and squares, and more kinds of centrepiece.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.

@@ -226,7 +226,8 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
 
     instances, outlines, footprints = [], [], []
     tg = _fit_streets(plan, spec) if spec.terrain is not None else None
-    ground = _ground(plan, blocks, use) if tg is None else _ground_on_terrain(plan, blocks, use, tg)
+    ground = (_ground(plan, blocks, use) if tg is None
+              else _ground_on_terrain(plan, blocks, use, tg, spec.terrain.kind == "coastal"))
     quay = _quay(plan, tg, ground) if plan.waterfront is not None else []
     site, slope_at = _habitat(tg, spec) if tg is not None else (None, None)
     # by the water the bank trees, on the drier valley sides away from it the woodland species as well
@@ -777,7 +778,18 @@ def _park(b: Block, tg: TownGround, ground: list, role: str = "park", color: str
     tg.add_terrace(b.land, plane, b.id, Z["land"])
 
 
-def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: TownGround) -> list[dict]:
+def _off_shore(plan: StreetPlan, tg: TownGround, p) -> bool:
+    """Whether p lies beyond the shore of a coastal town: on natural ground below the sea or, with a
+    waterfront, seaward of the quay or sea wall."""
+    from .terrain import SEA
+
+    if tg.hf(*p) < SEA:
+        return True
+    return plan.waterfront is not None and plan.waterfront.beyond_wall(p)
+
+
+def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: TownGround,
+                       coastal: bool = False) -> list[dict]:
     """The ground polygons of _ground, each with a height at every point: water, graded streets, centre
     lines, junctions, sidewalk strips and plazas. Lots and parks are added as terraces while they are laid
     out; the countryside and river banks are the terrain mesh."""
@@ -801,6 +813,8 @@ def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: Tow
                 ref = (bl[k], br[k], bl[k + 1], br[k + 1]) if role == "water" else quad
                 if all(tg.hf(*p) < SEA for p in ref):
                     continue                                  # out at sea: the river has reached it
+                if coastal and role == "bank" and any(_off_shore(plan, tg, p) for p in quad):
+                    continue                                  # the banks end at the shore, not out over the sea
                 zq = [wz[k] + rise, wz[k] + rise, wz[k + 1] + rise, wz[k + 1] + rise]
                 if signed_area(quad) < 0:
                     quad, zq = quad[::-1], zq[::-1]
