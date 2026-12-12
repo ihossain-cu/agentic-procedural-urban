@@ -73,6 +73,7 @@ class Waterfront:
     edge: list[Point]
     street: list[Point]
     sea_side: Polygon
+    basin: object = None        # urban.harbour.Basin, kind harbour only (set when the quay is laid)
 
     def offset(self, d: float) -> list[Point]:
         """The shoreline moved d metres inland (negative: out to sea)."""

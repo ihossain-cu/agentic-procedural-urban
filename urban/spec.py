@@ -98,7 +98,9 @@ class Waterfront(BaseModel):
         "none", description="How a coastal town meets the sea. none: the town stops short of the shore; "
                             "promenade: a seafront road along the shore with a walk, a low sea wall and a beach; "
                             "quay: a harbour road along the shore with a paved quay and a stone quay wall into "
-                            "deep water; harbour: a quay, for now the same as quay. Only for terrain.kind coastal.")
+                            "deep water; harbour: the same quay plus a sheltered basin in front of part of it, with a "
+                            "breakwater and timber jetties (beside the river mouth if there is one). Only for "
+                            "terrain.kind coastal.")
 
 
 class CitySpec(BaseModel):

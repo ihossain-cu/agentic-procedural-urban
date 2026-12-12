@@ -733,6 +733,11 @@ def _quay(plan: StreetPlan, tg: TownGround, ground: list[dict]) -> list:
         ground.append(_poly3(quad, zs, WF_COLORS[lay["role"]], Z["sidewalk"], lay["role"], tg))
     floor = lay["floor"] if lay["floor"] is not None else math.inf
     tg.cuts.append((strip(wf, DREDGE_BACK, DREDGE_OUT), floor))
+    if wf.settings.kind == "harbour":                   # a dredged basin in front of part of the quay
+        from .harbour import BASIN_FLOOR, basin_cut, basin_site
+        wf.basin = basin_site(wf, pieces, plan.river, plan.centre)
+        if wf.basin is not None:
+            tg.cuts.append((basin_cut(wf, wf.basin, DREDGE_BACK), BASIN_FLOOR))
     return pieces
 
 
@@ -755,13 +760,33 @@ def _finish_waterfront(plan: StreetPlan, tg: TownGround, pieces, meshes: list, h
             meshes[meshes.index(ground_mesh)] = hf.to_mesh(roles=np.where(beach, 2, 0))
     L = sum(dist(wf.edge[k], wf.edge[k + 1]) for k, _, _ in pieces)
     tops = [z for _, _, zs in pieces for z in zs]
-    return {
+    out = {
         "kind": wf.settings.kind,
         "harbour_street_km": plan.stats.get("harbour_street_km", 0.0),
         "quay_m" if lay["floor"] is not None else "promenade_m": round(L),
         "quay_top_m": [round(min(tops), 2), round(max(tops), 2)] if tops else None,
         "wall_faces": len(wall["faces"]) if wall else 0,
     }
+    if wf.settings.kind == "harbour":
+        out["harbour"] = _harbour(wf, pieces, hf, meshes)
+    return out
+
+
+def _harbour(wf, pieces, hf, meshes: list) -> dict:
+    """The breakwater and jetties of a harbour basin, on the finished sea bed."""
+    from .harbour import breakwater_line, breakwater_mesh, jetties_mesh, quay_top_along
+
+    basin = getattr(wf, "basin", None)
+    if basin is None:
+        return {"basin_m": 0, "breakwater_m": 0, "jetties": 0, "faces": 0}
+    line = breakwater_line(wf, basin)
+    bw = breakwater_mesh(line, hf)
+    jt, n = jetties_mesh(wf, basin, quay_top_along(wf, pieces, Z["sidewalk"]), hf)
+    meshes.append(bw)
+    if jt is not None:
+        meshes.append(jt)
+    return {"basin_m": round(basin.length), "breakwater_m": round(sum(dist(a, b) for a, b in zip(line, line[1:]))),
+            "jetties": n, "faces": len(bw["faces"]) + (len(jt["faces"]) if jt else 0)}
 
 
 def _sidewalk_strips(ring: Polygon, width: float, tg: TownGround) -> list[dict]:
@@ -914,7 +939,8 @@ def main() -> None:
     p.add_argument("--bridges", choices=["plain", "beam", "arch"], default="plain",
                    help="bridge structures: plain (the street only), beam (slab, piers, parapets) or arch (stone)")
     p.add_argument("--waterfront", choices=["none", "promenade", "quay", "harbour"], default="none",
-                   help="coastal: a harbour street along the shore, with a quay or a promenade")
+                   help="coastal: a harbour street along the shore, with a quay or a promenade; harbour adds a "
+                        "basin with a breakwater and jetties")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()

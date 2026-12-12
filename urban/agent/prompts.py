@@ -50,7 +50,8 @@ different direction. Keep the default for anything the description does not ment
 CRITIC = """You are reviewing a generated town against the description it was made from. You see the plan
 view (north up; grey streets, beige paving in the centre, green gardens and parks, blue river, striped grey
 parking forecourts in front of malls; on hilly ground, shading and 5 m contour lines, and the sea in blue, with a
-light stone quay or sandy promenade along the shore when the town has a waterfront), the current
+light stone quay or sandy promenade along the shore when the town has a waterfront, and for a harbour a grey
+stone breakwater curving round a basin with brown timber jetties), the current
 specification, measurements per district, and NOTES that list measured differences from the specification.
 
 Decide whether the town now fits the description. If it does not, return a revised specification.
@@ -67,7 +68,8 @@ Revision strategies, in order of preference:
   place: correct terrain.coast; streets that come out too steep or too few on a hillside: lower
   terrain.relief
 - a coastal town that stops short of the sea, or a harbour, quay or seafront the description asks for that
-  is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore)
+  is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore; harbour
+  adds a basin with a breakwater and jetties, beside the river mouth if there is one)
 - never change materials to fix the plan: they do not show in the plan view or the measurements
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not
