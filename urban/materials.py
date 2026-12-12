@@ -50,6 +50,11 @@ GROUND = {
     "promenade": ("paving", 0.6, 0.8, 0.85),
     "sand": ("concrete", 0.5, 0.95, 0.9),       # fine grain noise
     "concrete": ("concrete", 0.5, 0.85, 0.85),  # beam bridges
+    "rubble": ("stone", 1.4, 0.95, 0.6),        # breakwater armour stone
+    "beacon": ("concrete", 0.5, 0.7, 0.9),
+    "lantern": ("concrete", 0.5, 0.6, 0.85),
+    "deck": ("wood", 0.3, 0.85, 0.75),          # jetty planking
+    "post": ("wood", 0.3, 0.9, 0.7),
 }
 
 

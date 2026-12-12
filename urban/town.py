@@ -245,6 +245,9 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
     if hf is not None:                               # hillshade and 5 m contours over the ground
         img = _shade(img, hf, (x0, x1, y0, y1), size)
         d = ImageDraw.Draw(img, "RGBA")
+    for m in town.terrain:                           # a harbour's breakwater and jetties, from above
+        if (m.get("source") or {}).get("kind") in PLAN_MESHES:
+            _draw_tops(d, m, px)
     if town.outlines:
         for key, poly in town.outlines:
             d.polygon([px(*p) for p in poly], fill=material_color(town.meshes[key], "wall"), outline="#333333")
@@ -265,6 +268,22 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
 
 
 COUNTRY = "#9fb57f"
+
+
+PLAN_MESHES = ("breakwater", "jetties")
+
+
+def _draw_tops(d, m: dict, px) -> None:
+    """Draw the upward-facing faces of a world-space raw mesh in their material colours, lowest first."""
+    tops = []
+    for f, k in zip(m["faces"], m["face_materials"]):
+        pts = [m["verts"][i] for i in f]
+        nz = sum((pts[i][0] - pts[(i + 1) % len(pts)][0]) * (pts[i][1] + pts[(i + 1) % len(pts)][1])
+                 for i in range(len(pts)))
+        if nz > 1e-6:
+            tops.append((max(p[2] for p in pts), pts, m["materials"][k]["color"]))
+    for _, pts, col in sorted(tops, key=lambda t: t[0]):
+        d.polygon([px(p[0], p[1]) for p in pts], fill=col)
 
 
 WATER = "#6f9fc4"
