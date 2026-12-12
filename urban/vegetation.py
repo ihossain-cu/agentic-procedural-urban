@@ -39,7 +39,35 @@ def pick(rng: random.Random, weights: dict[str, float]) -> str:
 # banks), < 0 dry ground; steep > 0 favours slopes. Willows and poplars line rivers, pines and scrub take
 # dry, steep ground, oaks and maples the moderate ground between.
 HABITAT = {"willow": (2.5, -1.5), "poplar": (1.5, -0.8), "maple": (0.4, -0.3), "oak": (-0.3, 0.0),
-           "birch": (0.0, 0.6), "pine": (-1.8, 1.6), "shrub": (-0.5, 1.0), "palm": (-0.5, -0.5)}
+           "birch": (0.0, 0.6), "pine": (-1.8, 1.6), "shrub": (-0.5, 1.0), "palm": (-0.5, -0.5),
+           # flora 0.7: olives and cypresses on dry slopes, spruce on cool steep ground, bamboo and pampas by water
+           "apple": (0.2, -0.4), "cherry": (0.1, -0.3), "olive": (-1.6, 1.0), "cypress": (-1.2, 0.8),
+           "spruce": (0.3, 1.3), "lilac": (0.0, 0.0), "hydrangea": (1.0, -0.5), "groundcover": (-0.3, 1.2),
+           "grass": (0.5, 0.3), "pampas": (1.2, -0.5), "bamboo": (1.8, -1.0)}
+
+# Planting palettes (CitySpec.planting.palette): the species of street trees, parks, gardens, river banks and
+# woods. temperate is the mix towns have always had; the others replace only the mixes they name.
+PALETTES = {
+    "temperate": {},
+    "flowering": {"street_species": ("cherry", "maple", "birch", "oak"),
+                  "park_mix": {"oak": 3, "maple": 2, "cherry": 2, "birch": 2, "willow": 1},
+                  "garden_mix": {"lilac": 2, "hydrangea": 2, "shrub": 1, "cherry": 1, "apple": 1},
+                  "park_shrubs": {"hydrangea": 1, "lilac": 1, "shrub": 1}},
+    "orchard": {"park_mix": {"apple": 3, "cherry": 2, "oak": 2, "maple": 1},
+                "garden_mix": {"apple": 2, "cherry": 1, "shrub": 2, "lilac": 1},
+                "wood_mix": {"oak": 3, "apple": 2, "cherry": 1, "birch": 2, "maple": 2}},
+    "mediterranean": {"street_species": ("olive", "cypress", "palm"), "main_species": "cypress",
+                      "park_mix": {"olive": 3, "cypress": 2, "pine": 2, "palm": 1},
+                      "bank_mix": {"poplar": 2, "willow": 1, "pampas": 1},
+                      "garden_mix": {"olive": 1, "cypress": 1, "shrub": 2, "groundcover": 1},
+                      "park_shrubs": {"shrub": 1, "groundcover": 1},
+                      "wood_mix": {"pine": 3, "olive": 2, "cypress": 2, "oak": 1}},
+    "alpine": {"street_species": ("maple", "birch", "oak"), "main_species": "maple",
+               "park_mix": {"spruce": 3, "pine": 2, "birch": 2, "maple": 2},
+               "bank_mix": {"willow": 2, "birch": 2, "poplar": 1},
+               "garden_mix": {"shrub": 3, "birch": 1, "spruce": 1, "apple": 1},
+               "wood_mix": {"spruce": 4, "pine": 2, "birch": 2}},
+}
 MAX_PLANT_SLOPE = 35.0     # degrees: steeper ground is left bare
 
 

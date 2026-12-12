@@ -63,6 +63,9 @@ class TownSpec:
     park_mix: dict = field(default_factory=lambda: {"oak": 3, "maple": 3, "birch": 2, "pine": 2, "willow": 1})
     bank_mix: dict = field(default_factory=lambda: {"willow": 3, "poplar": 2, "birch": 1})
     garden_mix: dict = field(default_factory=lambda: {"shrub": 3, "birch": 1, "maple": 1, "pine": 1})
+    park_shrubs: dict = field(default_factory=lambda: {"shrub": 1})
+    wood_mix: dict | None = None              # woodland species; None: WOOD_MIX
+    plant_season: str | None = None           # spring, summer, autumn, winter (flora >= 0.7); None: as before
     tree_spacing: float = 12.0
     retail_share: float = 0.04                # of built blocks, given to strip malls and shopping plazas
     terrain: TerrainSettings | None = None    # None: flat ground, exactly as before terrain existed
@@ -210,9 +213,14 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         use[square.id] = "square"
 
     species = set(spec.street_species) | {spec.main_species} | set(spec.park_mix) | set(spec.bank_mix) | set(spec.garden_mix)
+    species |= set(spec.park_shrubs)
+    if spec.terrain is not None and spec.terrain.woodland > 0:
+        species |= set(spec.wood_mix or WOOD_MIX)
     catalog_args = {"species": {s: spec.plant_varieties for s in sorted(species)}, "seed": spec.seed}
     if spec.materials:
         catalog_args["textured"] = True
+    if spec.plant_season:
+        catalog_args["season"] = spec.plant_season
     raw_plants = plants if plants is not None else plant_meshes(**catalog_args, detail=spec.plant_detail)
     keys = keys_by_species(raw_plants)
     counts = dict(spec.designs)
@@ -231,7 +239,8 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     quay = _quay(plan, tg, ground) if plan.waterfront is not None else []
     site, slope_at = _habitat(tg, spec) if tg is not None else (None, None)
     # by the water the bank trees, on the drier valley sides away from it the woodland species as well
-    BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + WOOD_MIX.get(k, 0) for k in {**spec.bank_mix, **WOOD_MIX}}
+    wood = spec.wood_mix or WOOD_MIX
+    BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + wood.get(k, 0) for k in {**spec.bank_mix, **wood}}
     groups: Counter = Counter()
     all_lots: list[Lot] = []
     frontages, park_sites = [], []               # for furniture and boundaries, after the layout
@@ -278,7 +287,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         elif u == "park" and b.land:
             trees = scatter(b.land, spec.park_mix, keys, rng, 9.0, margin=0.0, site=site)
             near = [(p["x"] - 2.5, p["x"] + 2.5, p["y"] - 2.5, p["y"] + 2.5) for _, p in trees]
-            shrubs = scatter(b.land, {"shrub": 1}, keys, rng, 4.0, avoid=near, margin=1.0, scale=(0.7, 1.2),
+            shrubs = scatter(b.land, spec.park_shrubs, keys, rng, 4.0, avoid=near, margin=1.0, scale=(0.7, 1.2),
                              max_points=int(math.sqrt(b.area)))
             if tg is not None:
                 _park(b, tg, ground)
@@ -629,12 +638,23 @@ def _furnish(plan: StreetPlan, blocks: list[Block], use: dict, spec: TownSpec, s
     if sc["boundaries"] != "none":
         B = F.Boundaries()
         brng = random.Random(spec.seed + 311)
+        plant_hedges = sc.get("hedges", "box") == "plant"
+        hedge_m = 0.0
         for lot, corners, z in frontages:
             kind = F.boundary_kind(sc["boundaries"], plan.regularity_at(lot.front[0]), brng)
             door = mul(add(corners[0], corners[1]), 0.5)
             z0 = (z if z is not None else 0.0) + Z["land"]
             for a, b in F.front_runs(lot.front, lot.inward, door):
-                B.run(kind, a, b, z0)
+                if kind == "hedge" and plant_hedges:      # flora hedges, instanced along the run
+                    out += F.hedge_pieces(a, b)
+                    hedge_m += dist(a, b)
+                else:
+                    B.run(kind, a, b, z0)
+        if plant_hedges and hedge_m > 0:
+            from .meshes import hedge_meshes
+            meshes.update(hedge_meshes(F.HEDGE[0], F.HEDGE[1], seed=spec.seed, detail=spec.plant_detail,
+                                       textured=bool(spec.materials), season=spec.plant_season))
+            stats["plant_hedge_m"] = round(hedge_m)
         for b, _ in park_sites:
             if tg is None:
                 plane = lambda p: Z["land"]
@@ -647,6 +667,8 @@ def _furnish(plan: StreetPlan, blocks: list[Block], use: dict, spec: TownSpec, s
         stats["boundary_m"] = {k: round(v) for k, v in B.length.items() if v > 0}
 
     counts = Counter(k.split("_")[0] if not k.startswith("lamp") else k for k, _ in out if k in meshes)
+    if counts.get("hedge"):
+        stats["hedge_pieces"] = counts["hedge"]
     stats.update({"lamps": counts.get("lamp_lantern", 0) + counts.get("lamp_pole", 0),
                   "lanterns": counts.get("lamp_lantern", 0), "benches": counts.get("bench", 0),
                   "bollards": counts.get("bollard", 0), "stalls": counts.get("stall", 0),
@@ -718,6 +740,7 @@ def _woodland(plan: StreetPlan, tg: TownGround, spec: TownSpec, keys, site, slop
     nrng = np.random.default_rng(spec.seed + 307)
     patch = fbm(hf.shape, hf.cell, 260.0, 3, nrng)
     cut = float(np.quantile(patch, 1.0 - spec.terrain.woodland))
+    wood = spec.wood_mix or WOOD_MIX
     x0, x1, y0, y1 = country_extent(plan.boundary)
     step, out = 16.0, []
     g = plan.graph
@@ -738,7 +761,7 @@ def _woodland(plan: StreetPlan, tg: TownGround, spec: TownSpec, keys, site, slop
             if any(point_segment_distance((px, py), g.nodes[a], g.nodes[b]) < WIDTH[g.kind[(a, b)]] / 2 + 5
                    for a, b in g.edges_near((px, py), (px, py), 15.0)):
                 continue
-            mix = WOOD_MIX if site is None else site(px, py, WOOD_MIX)
+            mix = wood if site is None else site(px, py, wood)
             sp = pick(rng, mix)
             out.append((rng.choice(keys[sp]), {"x": round(px, 2), "y": round(py, 2),
                                                "rotation_deg": round(rng.uniform(-180, 180), 1),

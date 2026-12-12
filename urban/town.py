@@ -258,7 +258,7 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
         if key in town.buildings:
             continue
         m = town.meshes[key]
-        if (m.get("source") or {}).get("kind") == "furniture":     # lamps, benches, centrepieces from above
+        if (m.get("source") or {}).get("kind") in ("furniture", "hedge"):   # lamps, benches, hedges from above
             _draw_tops(d, m, px, p)
             continue
         rad = max(m["radius"] * p.get("scale", 1.0) * s * 0.8, 1.5)
