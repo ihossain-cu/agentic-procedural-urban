@@ -258,6 +258,9 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
         if key in town.buildings:
             continue
         m = town.meshes[key]
+        if (m.get("source") or {}).get("kind") == "furniture":     # lamps, benches, centrepieces from above
+            _draw_tops(d, m, px, p)
+            continue
         rad = max(m["radius"] * p.get("scale", 1.0) * s * 0.8, 1.5)
         cx, cy = px(p["x"], p["y"])
         d.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=material_color(m, "leaf") + "dd", outline="#1f3a1a")
@@ -270,14 +273,21 @@ def plan_view(town: Town, path: Path, size: int = 1024) -> Path:
 COUNTRY = "#9fb57f"
 
 
-PLAN_MESHES = ("breakwater", "jetties")
+PLAN_MESHES = ("breakwater", "jetties", "boundaries")
 
 
-def _draw_tops(d, m: dict, px) -> None:
-    """Draw the upward-facing faces of a world-space raw mesh in their material colours, lowest first."""
+def _draw_tops(d, m: dict, px, placement: dict | None = None) -> None:
+    """Draw the upward-facing faces of a raw mesh in their material colours, lowest first: in world
+    coordinates, or placed by an instance's placement."""
+    verts = m["verts"]
+    if placement is not None:
+        th = math.radians(placement.get("rotation_deg", 0.0))
+        c, s, k = math.cos(th), math.sin(th), placement.get("scale", 1.0)
+        verts = [(placement["x"] + k * (c * v[0] - s * v[1]), placement["y"] + k * (s * v[0] + c * v[1]), v[2])
+                 for v in verts]
     tops = []
     for f, k in zip(m["faces"], m["face_materials"]):
-        pts = [m["verts"][i] for i in f]
+        pts = [verts[i] for i in f]
         nz = sum((pts[i][0] - pts[(i + 1) % len(pts)][0]) * (pts[i][1] + pts[(i + 1) % len(pts)][1])
                  for i in range(len(pts)))
         if nz > 1e-6:

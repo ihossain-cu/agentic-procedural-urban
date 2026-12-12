@@ -55,6 +55,16 @@ GROUND = {
     "lantern": ("concrete", 0.5, 0.6, 0.85),
     "deck": ("wood", 0.3, 0.85, 0.75),          # jetty planking
     "post": ("wood", 0.3, 0.9, 0.7),
+    # street furniture and boundaries (urban.furniture)
+    "metal": ("metal", 0.5, 0.45, 0.8),         # lamp posts, bench frames, bollards
+    "railing": ("metal", 0.5, 0.45, 0.8),
+    "light": ("glass", 0.5, 0.1, 1.0),          # lantern glass and lamp heads
+    "wood": ("wood", 0.25, 0.8, 0.75),          # bench slats, stall counters
+    "fence": ("wood", 0.3, 0.85, 0.85),         # painted pickets
+    "stone": ("stone", 0.4, 0.9, 0.75),         # fountain, garden walls
+    "plinth": ("stone", 0.6, 0.85, 0.8),        # monument
+    "leaf": ("leaf", 0.3, 0.9, 0.7),            # hedges
+    "canvas": ("none", 1.0, 0.95, 0.9),         # stall awnings
 }
 
 
@@ -69,7 +79,7 @@ def ground_pbr(role: str, color: str, weathering: float = 0.0) -> dict | None:
     if entry is None:
         return None
     pattern, scale, rough, shade = entry
-    return {"pattern": pattern, "scale_m": scale, "roughness": rough, "metallic": 0.0,
+    return {"pattern": pattern, "scale_m": scale, "roughness": rough, "metallic": 0.8 if pattern == "metal" else 0.0,
             "accent": _shade(color, shade), "weathering": weathering if pattern == "stone" else 0.0}
 
 
