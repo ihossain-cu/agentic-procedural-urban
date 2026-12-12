@@ -102,6 +102,7 @@ def measure_town(town, parts) -> dict:
         "land_use": st.get("land_use", {}), "districts": districts,
         "terrain": measure_terrain(town, plan),
         **({"waterfront": wf} if (wf := measure_waterfront(town, plan)) is not None else {}),
+        **({"streetscape": st["streetscape"]} if "streetscape" in st else {}),
     }
 
 
@@ -270,7 +271,22 @@ def compare_to_spec(spec: CitySpec, m: dict) -> list[str]:
         notes.append(f"{m['main_roads']} main roads instead of {spec.main_roads}.")
     if spec.parks > 0 and m["parks"] == 0:
         notes.append("No park was placed; there may be no suitable mid-sized block away from the main roads.")
-    return notes + terrain_notes(spec, m.get("terrain")) + waterfront_notes(spec, m.get("waterfront"))
+    return (notes + terrain_notes(spec, m.get("terrain")) + waterfront_notes(spec, m.get("waterfront"))
+            + streetscape_notes(spec, m.get("streetscape")))
+
+
+def streetscape_notes(spec: CitySpec, s: dict | None) -> list[str]:
+    """Plain-language differences between the streetscape asked for and what was placed."""
+    want = spec.streetscape
+    if s is None:
+        return []
+    notes = []
+    if want.square != "none" and not s.get("square_m2"):
+        notes.append(f"No {want.square} square was placed: no block in the old centre has 1,200-6,500 m2 of land. "
+                     f"Enlarge old_town_size or use block_size medium or large.")
+    if want.furniture != "none" and s.get("lamps", 0) == 0:
+        notes.append("No street lamps were placed: the streets may be too short or have no sidewalks.")
+    return notes
 
 
 def waterfront_notes(spec: CitySpec, w: dict | None) -> list[str]:

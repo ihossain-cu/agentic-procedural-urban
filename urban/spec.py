@@ -103,6 +103,25 @@ class Waterfront(BaseModel):
                             "terrain.kind coastal.")
 
 
+class Streetscape(BaseModel):
+    furniture: Literal["none", "some", "full"] = Field(
+        "none", description="Street furniture. none: bare streets; some: street lamps on the main roads and in "
+                            "the old town (cast-iron lanterns in old, organic districts, tall street lights "
+                            "elsewhere); full: lamps on every street, benches in parks, on the square and along a "
+                            "promenade or quay, bollards round the square, a tree and benches on larger leftover "
+                            "plazas.")
+    boundaries: Literal["none", "auto", "fences", "hedges", "walls"] = Field(
+        "none", description="What runs along the front of house gardens, with a gap for the path to each door; "
+                            "parks get railings with any choice but none. auto: low stone walls in old, organic "
+                            "districts, hedges and picket fences in suburbs and grids; fences, hedges, walls: "
+                            "that one everywhere.")
+    square: Literal["none", "plain", "fountain", "monument", "market"] = Field(
+        "none", description="A main square: the old-centre block nearest the centre (1,200-6,500 m2 of land) is "
+                            "paved and ringed with trees and lamps instead of built on. plain: just that; "
+                            "fountain: a stone fountain in the middle with benches round it; monument: an obelisk "
+                            "on steps with benches round it; market: rows of market stalls.")
+
+
 class CitySpec(BaseModel):
     name: str = Field("town", max_length=60)
     radius: float = Field(420.0, ge=200.0, le=900.0, description="Rough radius of the built-up area (m).")
@@ -119,6 +138,8 @@ class CitySpec(BaseModel):
                                  "description says what the town is built of or asks for textures.")
     waterfront: Waterfront = Field(default_factory=Waterfront, description="The shore of a coastal town; none "
                                    "unless the description mentions a harbour, port, quay, seafront or promenade.")
+    streetscape: Streetscape = Field(default_factory=Streetscape, description="Street furniture, garden "
+                                     "boundaries and a main square; none unless the description mentions them.")
     seed: int = Field(0, ge=0, description="Changes the random details, not the plan's character.")
 
     @model_validator(mode="after")
@@ -182,8 +203,10 @@ def to_town_spec(spec: CitySpec) -> TownSpec:
     mats = None if spec.materials.style == "flat" else spec.materials.model_dump()
     wf = None if spec.waterfront.kind == "none" else WaterfrontSettings(kind=spec.waterfront.kind)
     bridges = None if spec.river.bridges == "plain" or not spec.river.present else spec.river.bridges
+    sc = spec.streetscape.model_dump()
+    streetscape = None if sc == Streetscape().model_dump() else sc
     return TownSpec(streets=st, park_share=spec.parks, seed=spec.seed, terrain=terrain, materials=mats, waterfront=wf,
-                    bridges=bridges)
+                    bridges=bridges, streetscape=streetscape)
 
 
 def direction_of(bearing_rad: float) -> str:

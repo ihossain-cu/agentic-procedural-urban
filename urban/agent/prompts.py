@@ -44,6 +44,13 @@ How description words map to the specification:
   "whitewashed", "Mediterranean", "rendered" -> stucco; "clapboard", "timber", "New England" -> timber;
   "textured", "realistic", "materials" without a material named -> auto;
   "ancient", "weathered", "run-down" -> weathering old; "new", "freshly built" -> new; else lived_in
+- streetscape (leave each none unless the description mentions it):
+  furniture: "street lamps", "gas lamps", "lit streets" -> some; "benches", "well-furnished", "lively streets",
+  "pedestrian-friendly" -> full;
+  boundaries: "picket fences" -> fences; "hedgerows", "hedged gardens", "leafy suburb" -> hedges;
+  "stone walls", "walled gardens" -> walls; "front gardens", "fenced yards" without saying how -> auto;
+  square: "main square", "town square", "piazza", "plaza" -> plain; "fountain" -> fountain; "statue",
+  "monument", "war memorial", "obelisk" -> monument; "market square", "market place" -> market
 Only list districts the description asks for; leave the rest to the generator. Put each district in a
 different direction. Keep the default for anything the description does not mention."""
 
@@ -51,7 +58,8 @@ CRITIC = """You are reviewing a generated town against the description it was ma
 view (north up; grey streets, beige paving in the centre, green gardens and parks, blue river, striped grey
 parking forecourts in front of malls; on hilly ground, shading and 5 m contour lines, and the sea in blue, with a
 light stone quay or sandy promenade along the shore when the town has a waterfront, and for a harbour a grey
-stone breakwater curving round a basin with brown timber jetties), the current
+stone breakwater curving round a basin with brown timber jetties; a main square is light paving ringed with
+trees, with a blue fountain, a grey monument or coloured market stalls in it), the current
 specification, measurements per district, and NOTES that list measured differences from the specification.
 
 Decide whether the town now fits the description. If it does not, return a revised specification.
@@ -71,6 +79,10 @@ Revision strategies, in order of preference:
   from the shore to the nearest street or quay, waterfront_share the share of the shore within 20 m of one),
   or a harbour, quay or seafront the description asks for that is missing: set waterfront.kind (it puts a street and a quay or promenade along the whole shore; harbour
   adds a basin with a breakwater and jetties, beside the river mouth if there is one)
+- a square, furniture or boundaries the description asks for that are missing (measurements.streetscape
+  counts lamps, benches and boundary metres, and square_m2 is 0 when no centre block could take the square):
+  set streetscape; if the square found no block, a larger old_town_size or block_size gives the centre
+  bigger blocks
 - never change materials to fix the plan: they do not show in the plan view or the measurements
 - only as a last resort, change seed (the random details)
 Change little at a time. Do not drop a district the description asks for. Notes are measurements, so do not

@@ -33,7 +33,7 @@ from .vegetation import MAX_PLANT_SLOPE, habitat_weights, keys_by_species, pick,
 
 COLORS = {"marking": "#e8e4d8", "country": "#9fb57f", "water": "#6f9fc4", "street": "#55575a", "main": "#4a4c50",
           "sidewalk": "#b8b2a6", "bank": "#8fae6a", "paving": "#c9bfa8", "yard": "#93a96e",
-          "lawn": "#6f9a4f", "court": "#a7a58a", "parking": "#7d7f80"}
+          "lawn": "#6f9a4f", "court": "#a7a58a", "parking": "#7d7f80", "square": "#d3c5a5"}
 # ground layers, bottom to top, far enough apart not to flicker in distant views: the green bank, the
 # river over it, streets and bridges over the river, then sidewalks a kerb's height above the street and
 # the land behind them
@@ -69,6 +69,7 @@ class TownSpec:
     materials: dict | None = None             # {"style", "weathering"} (urban.materials); None: flat colours
     waterfront: object = None                 # urban.waterfront.WaterfrontSettings (coastal only); None: none
     bridges: str | None = None                # "beam" or "arch" (urban.bridges); None: plain, as before
+    streetscape: dict | None = None           # {"furniture", "boundaries", "square"} (urban.furniture); None: none
     seed: int = 0
 
 
@@ -203,6 +204,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         plan = grow_streets(st, spec.terrain, spec.seed)
     blocks = find_blocks(plan)
     use = land_use(plan, blocks, spec, rng)
+    sc = _streetscape(spec)
+    square = _square_block(plan, blocks, use) if sc["square"] != "none" else None
+    if square is not None:
+        use[square.id] = "square"
 
     species = set(spec.street_species) | {spec.main_species} | set(spec.park_mix) | set(spec.bank_mix) | set(spec.garden_mix)
     catalog_args = {"species": {s: spec.plant_varieties for s in sorted(species)}, "seed": spec.seed}
@@ -229,6 +234,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + WOOD_MIX.get(k, 0) for k in {**spec.bank_mix, **WOOD_MIX}}
     groups: Counter = Counter()
     all_lots: list[Lot] = []
+    frontages, park_sites = [], []               # for furniture and boundaries, after the layout
 
     for b in blocks:
         u = use[b.id]
@@ -262,6 +268,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
                     groups["buildings"] += 1
                     groups[f"buildings {key.rsplit('_', 1)[0]}"] += 1
                     if u == "residential":                    # a tree or shrubs in the garden
+                        frontages.append((lot, corners, z))
                         garden = scatter(lot.poly, spec.garden_mix, keys, rng, 5.0, avoid=[_rect_bounds(corners)],
                                          margin=2.0, scale=(0.5, 0.75), max_points=2, site=site)
                         instances += garden
@@ -275,9 +282,12 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
                              max_points=int(math.sqrt(b.area)))
             if tg is not None:
                 _park(b, tg, ground)
+            park_sites.append((b, [(p["x"], p["y"]) for _, p in trees + shrubs]))
             instances += trees + shrubs
             groups["park trees"] += len(trees)
             groups["park shrubs"] += len(shrubs)
+        elif u == "square" and b.land and tg is not None:
+            _park(b, tg, ground, role="square", color=COLORS["square"])
         elif u == "riverside" and b.sidewalk:
             pts = [p for p in poisson_disk(b.sidewalk, 10.0, rng)
                    if not point_in_polygon(p[0], p[1], _wide_river(plan))]
@@ -296,17 +306,24 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         wood = _woodland(plan, tg, spec, keys, site, slope_at)
         instances += wood
         groups["woodland trees"] = len(wood)
+    fmeshes, furniture, bounds, sstats = {}, [], None, None
+    if sc != NO_STREETSCAPE:
+        fmeshes, furniture, bounds, sstats = _furnish(plan, blocks, use, spec, sc, keys, square, frontages,
+                                                     park_sites, quay, tg, instances)
+        instances += furniture
 
     if spec.materials:                                # after every rng draw above, so the layout is unchanged
         vrng = random.Random(spec.seed + 17)
         for _, p in instances:
             p.update(instance_variation(vrng))
-    meshes = {**bmeshes, **raw_plants}
+    meshes = {**bmeshes, **raw_plants, **fmeshes}
     used = {k for k, _ in instances}
     xs, ys = zip(*plan.boundary)
     pad = 60.0
     extent = (min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad)
     plants_in_scene = [k for k, _ in instances if k in raw_plants]
+    if sstats is not None:
+        groups["furniture"] = len(furniture)
     stats = {
         **plan.stats, "blocks": len(blocks), "land_use": dict(Counter(use.values())), "lots": len(all_lots),
         **dict(groups), "plants": len(plants_in_scene), "instances": len(instances),
@@ -318,8 +335,10 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     terrain_meshes, hf = [], None
     bridge = _bridges(plan, spec, tg) if spec.bridges in ("beam", "arch") else None
     if tg is not None:
-        plants_on = [p for k, p in instances if k not in designs]
+        plants_on = [p for k, p in instances if k not in designs and k not in fmeshes]
         terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras, spec.terrain.kind == "coastal")
+        if furniture:
+            _stand_on(ground, FURNITURE_STANDING, [p for _, p in furniture], hf, layer=True)
         stats["terrain"] = tstats
         if plan.waterfront is not None:
             stats["waterfront"] = _finish_waterfront(plan, tg, quay, terrain_meshes, hf)
@@ -328,11 +347,19 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         if mesh is not None:
             terrain_meshes.append(mesh)
         stats["bridges"] = {"style": spec.bridges, "count": count, "faces": len(mesh["faces"]) if mesh else 0}
+    if sstats is not None:
+        if tg is None:
+            _stand_on(ground, FURNITURE_STANDING, [p for _, p in furniture], None, layer=True)
+        if bounds is not None:
+            terrain_meshes.append(bounds)
+        sstats["faces"] = sum(len(fmeshes[k]["faces"]) for k, _ in furniture if k in fmeshes) + (len(bounds["faces"]) if bounds else 0)
+        stats["streetscape"] = sstats
     if tg is not None:
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
     if spec.materials:
         texture_ground(ground, spec.materials["weathering"])
         texture_terrain(terrain_meshes, spec.materials["weathering"])
+        texture_terrain(list(fmeshes.values()), spec.materials["weathering"])
         stats["materials"] = dict(spec.materials)
     town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines,
                 terrain=terrain_meshes, heightfield=hf)
@@ -491,9 +518,140 @@ def _ground(plan: StreetPlan, blocks: list[Block], use: dict) -> list[dict]:
                         "role": "bank" if bank else "sidewalk"})
         if b.land:
             col = {"park": COLORS["lawn"], "centre": COLORS["court"], "mixed": COLORS["court"],
-                   "retail": COLORS["court"]}.get(u, COLORS["yard"])
+                   "retail": COLORS["court"], "square": COLORS["square"]}.get(u, COLORS["yard"])
             out.append({"points": b.land, "color": col, "z": Z["land"], "role": u})
     return out
+
+
+# ---------------------------------------------------------------- streetscape (only when TownSpec.streetscape is set)
+
+NO_STREETSCAPE = {"furniture": "none", "boundaries": "none", "square": "none"}
+SQUARE_TREES = ("maple", "oak")         # species round the main square, when the town has them
+
+
+def _streetscape(spec: TownSpec) -> dict:
+    return {**NO_STREETSCAPE, **(spec.streetscape or {})}
+
+
+def _square_block(plan: StreetPlan, blocks: list[Block], use: dict) -> Block | None:
+    """The old-centre block nearest the town centre with room for a square (a mixed block if the centre
+    has none)."""
+    from .furniture import SQUARE_AREA
+
+    for kinds in (("centre",), ("mixed",)):
+        cands = [b for b in blocks if use.get(b.id) in kinds and b.land and SQUARE_AREA[0] <= b.area <= SQUARE_AREA[1]]
+        if cands:
+            return min(cands, key=lambda b: (dist(b.centre, plan.centre), b.id))
+    return None
+
+
+def _furnish(plan: StreetPlan, blocks: list[Block], use: dict, spec: TownSpec, sc: dict, keys, square,
+             frontages, park_sites, quay, tg, instances) -> tuple:
+    """Street furniture, the square's contents and the boundaries mesh: (meshes, instances, mesh or None,
+    stats). Uses its own random numbers."""
+    from . import furniture as F
+    from .terrain import plane_fit
+
+    rng = random.Random(spec.seed + 307)
+    meshes = F.furniture_meshes()
+    out: list = []
+    plant_keys = {k for ks in keys.values() for k in ks}
+    trees = [(p["x"], p["y"]) for k, p in instances if k in plant_keys]
+    st = plan.settings
+    core = st.core_radius * st.radius
+    level = sc["furniture"]
+    stats: dict = {"furniture": level, "boundaries": sc["boundaries"], "square": sc["square"]}
+
+    if square is not None:                                  # the main square
+        species = [s for s in SQUARE_TREES if s in keys] or sorted(keys)[:1]
+        lay = F.square_layout(square.land, sc["square"], [k for s in species for k in keys[s]], rng)
+        out += lay["items"] + lay["trees"]
+        stats["square_m2"] = round(square.area)
+        stats["square_trees"] = len(lay["trees"])
+        if level == "full":                                 # bollards along the square's edges
+            near = [(p["x"], p["y"]) for _, p in lay["items"] + lay["trees"]]
+            for a, b in zip(square.land, square.land[1:] + square.land[:1]):
+                L = dist(a, b)
+                n_in = F._inward(square.land, a, b)
+                u = unit(heading(a, b))
+                k = 4.0
+                while k < L - 3.0:
+                    p = add(add(a, mul(u, k)), mul(n_in, 0.5))
+                    if not F._near(p, near, 2.0):
+                        out.append(F.place("bollard", p))
+                    k += 4.0
+        trees += [(p["x"], p["y"]) for _, p in lay["trees"]]
+    elif sc["square"] != "none":
+        stats["square_m2"] = 0
+
+    if level != "none":
+        rings = [(b.sidewalk, b.land) for b in blocks if b.sidewalk and b.kind in ("built", "plaza")]
+        river = _wide_river(plan)
+
+        def on_sidewalk(p):
+            return any(point_in_polygon(p[0], p[1], s) and not (l and point_in_polygon(p[0], p[1], l)) for s, l in rings)
+
+        lamps = F.street_lamps(plan.graph, WIDTH.__getitem__, on_sidewalk,
+                               lambda p: bool(river) and point_in_polygon(p[0], p[1], river),
+                               lambda p: plan.regularity_at(p) < 0.3 and dist(p, plan.centre) < 0.75 * st.radius,
+                               level, lambda p: dist(p, plan.centre) < core * 1.05, rng, tree_spacing=spec.tree_spacing)
+        out += [l for l in lamps if not F._near((l[1]["x"], l[1]["y"]), trees, F.CLEAR_OF_TREES)]
+    if level == "full":
+        for b, near in park_sites:
+            out += F.edge_benches(b.land, F.BENCH_SPACING["park"], F.BENCH_INSET, near)
+        if quay and plan.waterfront is not None:            # benches on the promenade or quay, facing the sea
+            wf = plan.waterfront
+            run = F.BENCH_SPACING["shore"] / 2
+            for i, (k, quad, zs) in enumerate(quay):
+                run += dist(wf.edge[k], wf.edge[min(k + 1, len(wf.edge) - 1)])
+                if run < F.BENCH_SPACING["shore"]:
+                    continue
+                run = 0.0
+                c = (sum(p[0] for p in quad) / 4, sum(p[1] for p in quad) / 4)
+                n = wf.inland[k]
+                out.append(F.place("bench", c, F.facing((-n[0], -n[1]))))
+        for b in blocks:                                    # leftover plazas: a tree and two benches
+            if use[b.id] != "plaza" or not b.sidewalk or abs(signed_area(b.sidewalk)) < 700:
+                continue
+            c, r = F.pole_of(b.sidewalk)
+            if r < 6.0 or F._near(c, trees, 4.0):
+                continue
+            sp = SQUARE_TREES[0] if SQUARE_TREES[0] in keys else sorted(keys)[0]
+            out.append((rng.choice(keys[sp]), {"x": round(c[0], 2), "y": round(c[1], 2),
+                        "rotation_deg": round(rng.uniform(-180, 180), 1), "scale": round(rng.uniform(0.55, 0.7), 3)}))
+            ang = rng.uniform(0, math.pi)
+            for s in (1, -1):
+                d = unit(ang + (0 if s > 0 else math.pi))
+                out.append(F.place("bench", add(c, mul(d, 2.8)), F.facing(mul(d, -1))))
+            stats["plazas_dressed"] = stats.get("plazas_dressed", 0) + 1
+
+    bounds = None
+    if sc["boundaries"] != "none":
+        B = F.Boundaries()
+        brng = random.Random(spec.seed + 311)
+        for lot, corners, z in frontages:
+            kind = F.boundary_kind(sc["boundaries"], plan.regularity_at(lot.front[0]), brng)
+            door = mul(add(corners[0], corners[1]), 0.5)
+            z0 = (z if z is not None else 0.0) + Z["land"]
+            for a, b in F.front_runs(lot.front, lot.inward, door):
+                B.run(kind, a, b, z0)
+        for b, _ in park_sites:
+            if tg is None:
+                plane = lambda p: Z["land"]
+            else:
+                pa, pb, pc = plane_fit([(p[0], p[1], tg.street_z(p)) for p in b.land])
+                plane = lambda p, pa=pa, pb=pb, pc=pc: pa * p[0] + pb * p[1] + pc + Z["land"]
+            for a, c in F.ring_runs(b.land, 0.3):
+                B.run("railing", a, c, plane(a), plane(c))
+        bounds = B.mesh()
+        stats["boundary_m"] = {k: round(v) for k, v in B.length.items() if v > 0}
+
+    counts = Counter(k.split("_")[0] if not k.startswith("lamp") else k for k, _ in out if k in meshes)
+    stats.update({"lamps": counts.get("lamp_lantern", 0) + counts.get("lamp_pole", 0),
+                  "lanterns": counts.get("lamp_lantern", 0), "benches": counts.get("bench", 0),
+                  "bollards": counts.get("bollard", 0), "stalls": counts.get("stall", 0),
+                  "centrepiece": next((k for k, _ in out if k in ("fountain", "monument")), None)})
+    return meshes, out, bounds, stats
 
 
 # ---------------------------------------------------------------- terrain (only when TownSpec.terrain is set)
@@ -609,14 +767,14 @@ def _lot_heights(lots: list[Lot], tg: TownGround) -> dict[int, float]:
     return z
 
 
-def _park(b: Block, tg: TownGround, ground: list) -> None:
-    """A park is one tilted plane fitted to the streets around it."""
+def _park(b: Block, tg: TownGround, ground: list, role: str = "park", color: str = COLORS["lawn"]) -> None:
+    """A park (or the main square) is one tilted plane fitted to the streets around it."""
     from .terrain import plane_fit
 
     pts = [(p[0], p[1], tg.street_z(p)) for p in b.land]
     a, bb, c = plane_fit(pts)
     plane = lambda p: a * p[0] + bb * p[1] + c
-    ground.append(_poly3(b.land, [plane(p) for p in b.land], COLORS["lawn"], Z["land"], "park", tg))
+    ground.append(_poly3(b.land, [plane(p) for p in b.land], color, Z["land"], role, tg))
     tg.add_terrace(b.land, plane, b.id, Z["land"])
 
 
@@ -845,7 +1003,33 @@ def _lerp(p, q, t):
     return (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
 
 
-STANDING = ("sidewalk", "centre", "mixed", "residential", "retail", "park")   # surfaces plants stand on
+STANDING = ("sidewalk", "centre", "mixed", "residential", "retail", "park", "square")   # surfaces plants stand on
+FURNITURE_STANDING = STANDING + ("quay", "promenade")
+
+
+def _stand_on(ground: list[dict], roles, items: list[dict], hf, layer: bool = False) -> None:
+    """Set each placement's z to the highest town surface of the given roles under it, else the ground
+    (hf; None: 0). layer adds the surface's layer offset (furniture stands on top of the paving; plants
+    are rooted at the base, as they always were)."""
+    from .terrain import plane_fit
+
+    cell = 20.0
+    buckets: dict = {}
+    for g in ground:
+        if g["role"] not in roles:
+            continue
+        poly = [(p[0], p[1]) for p in g["points"]]
+        xs, ys = zip(*poly)
+        a, b, c = plane_fit(g["points"]) if len(g["points"][0]) == 3 else (0.0, 0.0, 0.0)
+        item = (poly, (a, b, c + (g["z"] if layer else 0.0)))
+        for i in range(int(math.floor(min(xs) / cell)), int(math.floor(max(xs) / cell)) + 1):
+            for j in range(int(math.floor(min(ys) / cell)), int(math.floor(max(ys) / cell)) + 1):
+                buckets.setdefault((i, j), []).append(item)
+    for pl in items:
+        x, y = pl["x"], pl["y"]
+        under = [a * x + b * y + c for poly, (a, b, c) in buckets.get((math.floor(x / cell), math.floor(y / cell)), [])
+                 if point_in_polygon(x, y, poly)]
+        pl["z"] = round(max(under) if under else hf(x, y) if hf is not None else 0.0, 2)
 
 
 def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants: list[dict], cameras: dict,
@@ -858,22 +1042,7 @@ def _finish_terrain(tg: TownGround, plan: StreetPlan, ground: list[dict], plants
 
     tg.build_walls(Z["sidewalk"])
     hf = tg.conform()
-    cell = 20.0
-    buckets: dict = {}
-    for g in ground:
-        if g["role"] not in STANDING:
-            continue
-        poly = [(p[0], p[1]) for p in g["points"]]
-        xs, ys = zip(*poly)
-        item = (poly, plane_fit(g["points"]))
-        for i in range(int(math.floor(min(xs) / cell)), int(math.floor(max(xs) / cell)) + 1):
-            for j in range(int(math.floor(min(ys) / cell)), int(math.floor(max(ys) / cell)) + 1):
-                buckets.setdefault((i, j), []).append(item)
-    for pl in plants:
-        x, y = pl["x"], pl["y"]
-        under = [a * x + b * y + c for poly, (a, b, c) in buckets.get((math.floor(x / cell), math.floor(y / cell)), [])
-                 if point_in_polygon(x, y, poly)]
-        pl["z"] = round(max(under) if under else hf(x, y), 2)
+    _stand_on(ground, STANDING, plants, hf)
     meshes = [hf.to_mesh()]
     if coastal:
         from .terrain import country_extent, sea_mesh
