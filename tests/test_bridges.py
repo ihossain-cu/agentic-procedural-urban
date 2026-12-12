@@ -147,3 +147,12 @@ def test_city_spec_bridges():
     assert to_town_spec(CitySpec(river=River(present=False, bridges="arch"))).bridges is None
     spec = to_town_spec(CitySpec(terrain=Terrain(kind="valley"), river=River(bridges="beam")))
     assert spec.bridges == "beam" and spec.terrain is not None
+
+
+def test_terrain_towns_report_their_faces_with_or_without_bridges():
+    """faces_terrain is reported for every terrain town (the command line prints it), plain bridges too."""
+    for style in (None, "arch"):
+        town, _, _ = make(style, kind="hill_town", seed=1)
+        assert town.stats["faces_terrain"] == sum(len(m["faces"]) for m in town.terrain)
+    flat, _, _ = make(None, kind="flat")
+    assert "faces_terrain" not in flat.stats

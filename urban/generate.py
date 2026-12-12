@@ -327,6 +327,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
         if mesh is not None:
             terrain_meshes.append(mesh)
         stats["bridges"] = {"style": spec.bridges, "count": count, "faces": len(mesh["faces"]) if mesh else 0}
+    if tg is not None:
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
     if spec.materials:
         texture_ground(ground, spec.materials["weathering"])
