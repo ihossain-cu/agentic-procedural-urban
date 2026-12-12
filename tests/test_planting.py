@@ -50,6 +50,16 @@ def test_palette_changes_the_species_not_the_layout(palette):
         assert {"olive", "cypress"} <= set(got) and "oak" not in got
 
 
+@pytest.mark.parametrize("palette", ["flowering", "mediterranean"])
+def test_palette_on_terrain_without_woodland(palette):
+    # riverbank trees on terrain draw from the bank and wood mixes; without woodland the wood species are not
+    # in the catalog, which used to raise KeyError ('pine' or 'oak') for these two palettes
+    t, _ = town(planting={"palette": palette}, terrain={"kind": "valley", "woodland": "none"})
+    assert t.stats["plants"] > 0
+    if palette == "mediterranean":
+        assert "oak" not in plant_species(t)
+
+
 def test_season_keeps_the_plants_in_place():
     summer, _ = town()
     autumn, _ = town(planting={"season": "autumn"})
