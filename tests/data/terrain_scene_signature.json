@@ -1,0 +1,533 @@
+{
+ "coastal_east_3": {
+  "ground_roles": {
+   "bank": 85,
+   "centre": 47,
+   "local": 254,
+   "main": 119,
+   "marking": 591,
+   "mixed": 34,
+   "park": 3,
+   "residential": 53,
+   "retail": 1,
+   "sidewalk": 1280,
+   "water": 43
+  },
+  "ground_sum": [
+   -834502.0,
+   -216852.4,
+   122887.7
+  ],
+  "instance_sum": [
+   -96643.6,
+   -25818.8,
+   12614.3
+  ],
+  "instances": {
+   "birch_0": 104,
+   "birch_1": 97,
+   "commercial_00": 4,
+   "commercial_02": 1,
+   "commercial_03": 11,
+   "commercial_06": 1,
+   "house_00": 5,
+   "house_02": 1,
+   "house_03": 1,
+   "house_05": 4,
+   "house_06": 2,
+   "house_08": 10,
+   "house_09": 1,
+   "house_10": 2,
+   "house_13": 4,
+   "maple_0": 85,
+   "maple_1": 74,
+   "oak_0": 112,
+   "oak_1": 114,
+   "pine_0": 25,
+   "pine_1": 27,
+   "poplar_0": 64,
+   "poplar_1": 51,
+   "rowhouse_02": 17,
+   "rowhouse_03": 5,
+   "rowhouse_04": 1,
+   "rowhouse_05": 13,
+   "rowhouse_06": 24,
+   "rowhouse_07": 3,
+   "shrub_0": 104,
+   "shrub_1": 98,
+   "willow_0": 11,
+   "willow_1": 11
+  },
+  "terrain": [
+   [
+    "terrain",
+    60984,
+    [
+     -1635402.9,
+     -615589.2,
+     554316.5
+    ]
+   ],
+   [
+    "sea",
+    1,
+    [
+     -112.1,
+     -44.5,
+     0.0
+    ]
+   ],
+   [
+    "retaining_walls",
+    362,
+    [
+     -79489.9,
+     -47477.4,
+     14734.4
+    ]
+   ]
+  ]
+ },
+ "coastal_south_0": {
+  "ground_roles": {
+   "bank": 85,
+   "centre": 20,
+   "local": 161,
+   "main": 128,
+   "marking": 515,
+   "mixed": 46,
+   "park": 2,
+   "residential": 62,
+   "retail": 1,
+   "sidewalk": 1000,
+   "water": 43
+  },
+  "ground_sum": [
+   490392.3,
+   784782.0,
+   130986.2
+  ],
+  "instance_sum": [
+   55527.3,
+   81046.9,
+   13650.1
+  ],
+  "instances": {
+   "birch_0": 29,
+   "birch_1": 30,
+   "commercial_00": 1,
+   "commercial_01": 1,
+   "commercial_03": 6,
+   "commercial_04": 7,
+   "commercial_07": 5,
+   "house_00": 2,
+   "house_02": 3,
+   "house_03": 1,
+   "house_06": 2,
+   "house_07": 1,
+   "house_08": 30,
+   "house_09": 2,
+   "house_11": 2,
+   "house_12": 1,
+   "house_13": 1,
+   "maple_0": 142,
+   "maple_1": 127,
+   "oak_0": 114,
+   "oak_1": 127,
+   "pine_0": 24,
+   "pine_1": 25,
+   "poplar_0": 5,
+   "poplar_1": 9,
+   "rowhouse_00": 12,
+   "rowhouse_01": 1,
+   "rowhouse_02": 16,
+   "rowhouse_03": 1,
+   "rowhouse_04": 16,
+   "rowhouse_05": 3,
+   "rowhouse_06": 13,
+   "rowhouse_07": 8,
+   "shrub_0": 62,
+   "shrub_1": 70,
+   "willow_0": 5,
+   "willow_1": 10
+  },
+  "terrain": [
+   [
+    "terrain",
+    61805,
+    [
+     3989325.1,
+     2473718.0,
+     583766.0
+    ]
+   ],
+   [
+    "sea",
+    1,
+    [
+     248.1,
+     150.0,
+     0.0
+    ]
+   ],
+   [
+    "retaining_walls",
+    288,
+    [
+     25557.4,
+     89068.4,
+     16657.5
+    ]
+   ]
+  ]
+ },
+ "coastal_south_steep_5": {
+  "ground_roles": {
+   "bank": 83,
+   "centre": 40,
+   "local": 180,
+   "main": 134,
+   "marking": 463,
+   "mixed": 40,
+   "park": 2,
+   "parking": 1,
+   "residential": 47,
+   "retail": 1,
+   "sidewalk": 1060,
+   "stall": 36,
+   "water": 42
+  },
+  "ground_sum": [
+   739285.6,
+   860595.0,
+   311168.7
+  ],
+  "instance_sum": [
+   112086.5,
+   100073.5,
+   32114.7
+  ],
+  "instances": {
+   "birch_0": 14,
+   "birch_1": 9,
+   "commercial_00": 7,
+   "commercial_01": 1,
+   "commercial_02": 3,
+   "commercial_03": 4,
+   "commercial_04": 1,
+   "house_00": 19,
+   "house_01": 1,
+   "house_03": 5,
+   "house_05": 1,
+   "house_06": 4,
+   "house_07": 1,
+   "house_11": 2,
+   "house_12": 1,
+   "house_13": 1,
+   "mall_00": 1,
+   "maple_0": 130,
+   "maple_1": 148,
+   "oak_0": 75,
+   "oak_1": 75,
+   "pine_0": 25,
+   "pine_1": 33,
+   "poplar_0": 40,
+   "poplar_1": 43,
+   "rowhouse_00": 22,
+   "rowhouse_01": 29,
+   "rowhouse_02": 15,
+   "rowhouse_05": 12,
+   "rowhouse_06": 2,
+   "rowhouse_07": 11,
+   "shrub_0": 72,
+   "shrub_1": 76,
+   "willow_0": 1,
+   "willow_1": 5
+  },
+  "terrain": [
+   [
+    "terrain",
+    61440,
+    [
+     313772.8,
+     -402342.8,
+     1411641.9
+    ]
+   ],
+   [
+    "sea",
+    1,
+    [
+     11.1,
+     -27.0,
+     0.0
+    ]
+   ],
+   [
+    "retaining_walls",
+    364,
+    [
+     154532.4,
+     136862.3,
+     48382.1
+    ]
+   ]
+  ]
+ },
+ "coastal_west_noriver_2": {
+  "ground_roles": {
+   "centre": 72,
+   "local": 206,
+   "main": 118,
+   "marking": 637,
+   "mixed": 37,
+   "park": 3,
+   "parking": 2,
+   "residential": 52,
+   "retail": 3,
+   "sidewalk": 1372,
+   "stall": 84
+  },
+  "ground_sum": [
+   1017503.3,
+   376274.5,
+   142984.5
+  ],
+  "instance_sum": [
+   97462.5,
+   5808.0,
+   14010.6
+  ],
+  "instances": {
+   "birch_0": 36,
+   "birch_1": 46,
+   "commercial_00": 3,
+   "commercial_03": 2,
+   "commercial_04": 1,
+   "commercial_05": 4,
+   "commercial_06": 10,
+   "house_02": 2,
+   "house_03": 1,
+   "house_04": 4,
+   "house_07": 5,
+   "house_08": 25,
+   "house_10": 1,
+   "house_12": 1,
+   "mall_03": 1,
+   "mall_04": 1,
+   "maple_0": 163,
+   "maple_1": 173,
+   "oak_0": 117,
+   "oak_1": 132,
+   "pine_0": 36,
+   "pine_1": 20,
+   "poplar_0": 36,
+   "poplar_1": 43,
+   "rowhouse_00": 31,
+   "rowhouse_01": 2,
+   "rowhouse_02": 8,
+   "rowhouse_03": 4,
+   "rowhouse_05": 2,
+   "rowhouse_06": 15,
+   "shrub_0": 115,
+   "shrub_1": 94,
+   "willow_1": 2
+  },
+  "terrain": [
+   [
+    "terrain",
+    63240,
+    [
+     1259326.5,
+     3100380.7,
+     554344.1
+    ]
+   ],
+   [
+    "sea",
+    1,
+    [
+     76.4,
+     184.6,
+     0.0
+    ]
+   ],
+   [
+    "retaining_walls",
+    384,
+    [
+     132363.2,
+     47390.5,
+     18771.8
+    ]
+   ]
+  ]
+ },
+ "hill_town_1": {
+  "ground_roles": {
+   "bank": 134,
+   "centre": 26,
+   "local": 300,
+   "main": 156,
+   "marking": 833,
+   "mixed": 42,
+   "park": 4,
+   "parking": 2,
+   "residential": 108,
+   "retail": 3,
+   "sidewalk": 1695,
+   "stall": 68,
+   "water": 67
+  },
+  "ground_sum": [
+   -64434.4,
+   1086166.4,
+   148903.2
+  ],
+  "instance_sum": [
+   -6152.9,
+   139111.7,
+   16263.8
+  ],
+  "instances": {
+   "birch_0": 80,
+   "birch_1": 80,
+   "commercial_00": 1,
+   "commercial_01": 1,
+   "commercial_02": 2,
+   "commercial_03": 4,
+   "commercial_05": 2,
+   "commercial_07": 2,
+   "house_01": 3,
+   "house_02": 1,
+   "house_03": 11,
+   "house_04": 1,
+   "house_06": 2,
+   "house_07": 11,
+   "house_09": 5,
+   "house_11": 5,
+   "house_12": 2,
+   "house_13": 38,
+   "mall_01": 1,
+   "mall_04": 1,
+   "maple_0": 185,
+   "maple_1": 203,
+   "oak_0": 188,
+   "oak_1": 190,
+   "pine_0": 46,
+   "pine_1": 37,
+   "poplar_0": 29,
+   "poplar_1": 42,
+   "rowhouse_00": 1,
+   "rowhouse_01": 4,
+   "rowhouse_02": 24,
+   "rowhouse_03": 25,
+   "rowhouse_04": 25,
+   "rowhouse_05": 1,
+   "rowhouse_07": 11,
+   "shrub_0": 124,
+   "shrub_1": 145,
+   "willow_0": 5,
+   "willow_1": 5
+  },
+  "terrain": [
+   [
+    "terrain",
+    61920,
+    [
+     -2997485.2,
+     3509133.8,
+     184110.3
+    ]
+   ],
+   [
+    "retaining_walls",
+    502,
+    [
+     52340.1,
+     134776.5,
+     20681.9
+    ]
+   ]
+  ]
+ },
+ "valley_4": {
+  "ground_roles": {
+   "bank": 39,
+   "centre": 62,
+   "local": 285,
+   "main": 158,
+   "marking": 733,
+   "mixed": 55,
+   "park": 3,
+   "residential": 46,
+   "retail": 2,
+   "sidewalk": 1481,
+   "water": 20
+  },
+  "ground_sum": [
+   -1031518.7,
+   -341897.3,
+   128500.8
+  ],
+  "instance_sum": [
+   -103570.4,
+   -72612.9,
+   15100.1
+  ],
+  "instances": {
+   "birch_0": 144,
+   "birch_1": 133,
+   "commercial_00": 2,
+   "commercial_01": 1,
+   "commercial_02": 4,
+   "commercial_03": 5,
+   "commercial_04": 1,
+   "commercial_07": 8,
+   "house_00": 2,
+   "house_01": 1,
+   "house_03": 2,
+   "house_09": 3,
+   "house_11": 27,
+   "maple_0": 96,
+   "maple_1": 95,
+   "oak_0": 118,
+   "oak_1": 96,
+   "pine_0": 36,
+   "pine_1": 39,
+   "poplar_0": 84,
+   "poplar_1": 84,
+   "rowhouse_00": 1,
+   "rowhouse_01": 46,
+   "rowhouse_02": 1,
+   "rowhouse_03": 1,
+   "rowhouse_04": 1,
+   "rowhouse_05": 46,
+   "rowhouse_06": 7,
+   "shrub_0": 110,
+   "shrub_1": 108,
+   "willow_0": 8,
+   "willow_1": 9
+  },
+  "terrain": [
+   [
+    "terrain",
+    62491,
+    [
+     -2674514.3,
+     -1491020.6,
+     845062.5
+    ]
+   ],
+   [
+    "retaining_walls",
+    438,
+    [
+     -113583.8,
+     -35869.3,
+     14872.6
+    ]
+   ]
+  ]
+ }
+}
