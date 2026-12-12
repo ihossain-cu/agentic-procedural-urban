@@ -333,6 +333,8 @@ Measured on six coastal towns (seeds 0–5, coasts south, north, west, east, sou
 | Terrain faces (ground, sea, walls, quay) | 61.5–63.8k | +323 |
 | Layout time (best of 3) | 0.58–0.73 s | 0.56–0.75 s, within the noise |
 
+Two of these towns (seeds 0 and 2) were rendered in Blender 5.3.1 with Workbench. The breakwater, beacon, jetties, quay wall and water showed with no gaps, floating parts or z-fighting. From the aerial view the crest walk is only a little lighter than the rubble slopes.
+
 **Bridges with form** (`urban/bridges.py`, `CitySpec.river.bridges`; any town with a river, not only coastal ones):
 
 - **plain** (the default): as before, the street surface carried across.
