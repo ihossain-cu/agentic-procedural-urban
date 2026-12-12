@@ -49,6 +49,7 @@ GROUND = {
     "quay": ("stone", 0.35, 0.9, 0.75),         # granite setts
     "promenade": ("paving", 0.6, 0.8, 0.85),
     "sand": ("concrete", 0.5, 0.95, 0.9),       # fine grain noise
+    "concrete": ("concrete", 0.5, 0.85, 0.85),  # beam bridges
 }
 
 

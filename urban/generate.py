@@ -68,6 +68,7 @@ class TownSpec:
     terrain: TerrainSettings | None = None    # None: flat ground, exactly as before terrain existed
     materials: dict | None = None             # {"style", "weathering"} (urban.materials); None: flat colours
     waterfront: object = None                 # urban.waterfront.WaterfrontSettings (coastal only); None: none
+    bridges: str | None = None                # "beam" or "arch" (urban.bridges); None: plain, as before
     seed: int = 0
 
 
@@ -314,12 +315,18 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     }
     cameras = _cameras(plan)
     terrain_meshes, hf = [], None
+    bridge = _bridges(plan, spec, tg) if spec.bridges in ("beam", "arch") else None
     if tg is not None:
         plants_on = [p for k, p in instances if k not in designs]
         terrain_meshes, hf, tstats = _finish_terrain(tg, plan, ground, plants_on, cameras, spec.terrain.kind == "coastal")
         stats["terrain"] = tstats
         if plan.waterfront is not None:
             stats["waterfront"] = _finish_waterfront(plan, tg, quay, terrain_meshes, hf)
+    if bridge is not None:
+        mesh, count = bridge
+        if mesh is not None:
+            terrain_meshes.append(mesh)
+        stats["bridges"] = {"style": spec.bridges, "count": count, "faces": len(mesh["faces"]) if mesh else 0}
         stats["faces_terrain"] = sum(len(m["faces"]) for m in terrain_meshes)
     if spec.materials:
         texture_ground(ground, spec.materials["weathering"])
@@ -508,6 +515,13 @@ def _fit_streets(plan: StreetPlan, spec: TownSpec) -> TownGround:
             p = g.nodes[n]
             if min(point_segment_distance(p, a, b) for a, b in zip(wf.street, wf.street[1:])) < 0.6:
                 tg.floors[n] = SEA + QUAY_TOP
+    if spec.bridges in ("beam", "arch") and plan.river and river is not None:   # decks clear the water
+        from .bridges import DECK_ABOVE_WATER, crossings
+        g = plan.graph
+        for a, b, c, _ in crossings(g, plan.river):
+            f = float(river.water_at(*c)[0]) + DECK_ABOVE_WATER[spec.bridges] - Z[g.kind[g.key(a, b)]]
+            for n in (a, b):
+                tg.floors[n] = max(tg.floors.get(n, -math.inf), f)
     tg.grade_streets(spec.terrain.grade_weight)
     if plan.river:
         tg.exclude.append(_wide_river(plan))
@@ -673,6 +687,25 @@ def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: Tow
             continue
         out += _sidewalk_strips(b.sidewalk, 3.5, tg)
     return out
+
+
+def _bridges(plan: StreetPlan, spec: TownSpec, tg: TownGround | None):
+    """The bridge structures (urban.bridges) for every street crossing the river: (mesh or None, count)."""
+    from .bridges import bridge_mesh
+    from .terrain import CHANNEL
+
+    if not plan.river:
+        return None, 0
+    half = plan.settings.river_width / 2
+    if tg is None:                                   # flat ground: parapets on the street surface
+        return bridge_mesh(spec.bridges, plan.graph, plan.river, half, WIDTH.__getitem__,
+                           lambda a, b, p: Z[plan.graph.kind[plan.graph.key(a, b)]],
+                           lambda p: Z["water"], lambda p: Z["water"] - 1.0, lambda p: 0.0, flat=True)
+    g = plan.graph
+    water = (lambda p: float(tg.river.water_at(*p)[0])) if tg.river is not None else (lambda p: 0.0)
+    return bridge_mesh(spec.bridges, g, plan.river, half, WIDTH.__getitem__,
+                       lambda a, b, p: tg.edge_z(a, b, p) + Z[g.kind[g.key(a, b)]],
+                       water, lambda p: water(p) - CHANNEL, lambda p: tg.hf(*p), flat=False)
 
 
 def _quay(plan: StreetPlan, tg: TownGround, ground: list[dict]) -> list:
@@ -877,6 +910,8 @@ def main() -> None:
     p.add_argument("--woodland", type=float, default=0.0, help="share of the countryside under woods (0-0.6)")
     p.add_argument("--plain-species", action="store_true", help="plant mixes not adjusted to moisture and slope")
     p.add_argument("--relief", choices=["gentle", "moderate", "steep"], default="moderate")
+    p.add_argument("--bridges", choices=["plain", "beam", "arch"], default="plain",
+                   help="bridge structures: plain (the street only), beam (slab, piers, parapets) or arch (stone)")
     p.add_argument("--waterfront", choices=["none", "promenade", "quay", "harbour"], default="none",
                    help="coastal: a harbour street along the shore, with a quay or a promenade")
     p.add_argument("--save-blend")
@@ -896,7 +931,8 @@ def main() -> None:
             spec_streets = StreetSettings(radius=args.radius, river=not args.no_river)
         from .waterfront import WaterfrontSettings
         wf = None if args.waterfront == "none" else WaterfrontSettings(kind=args.waterfront)
-        spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain, waterfront=wf)
+        spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain, waterfront=wf,
+                        bridges=None if args.bridges == "plain" else args.bridges)
         town, _ = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
@@ -904,6 +940,8 @@ def main() -> None:
               f"{s['instances']} objects, {s['faces_in_scene']:,} faces | land use {s['land_use']}")
         if "terrain" in s:
             print(f"   terrain: {s['faces_terrain']:,} faces | {s['terrain']}")
+        if "bridges" in s:
+            print(f"   bridges: {s['bridges']}")
         if "waterfront" in s:
             print(f"   waterfront: {s['waterfront']}")
         if args.plan:

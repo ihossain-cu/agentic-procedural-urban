@@ -421,6 +421,9 @@ class TownGround:
         A = coo_matrix((vals, (rows, cols)), shape=(len(nodes), len(nodes))).tocsr()
         A = A + coo_matrix((diag, (range(len(nodes)), range(len(nodes)))), shape=A.shape).tocsr()
         z = spsolve(A.tocsc(), t)
+        for n, f in self.floors.items():                  # the floor is a floor, not a pull
+            if n in index:
+                z[index[n]] = max(z[index[n]], f)
         self.node_z = {n: float(z[index[n]]) for n in nodes}
 
     def edge_z(self, a: int, b: int, p: Point) -> float:
