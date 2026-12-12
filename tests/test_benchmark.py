@@ -74,7 +74,7 @@ def test_oracle_runs():
 
 def test_terrain_cases_are_a_separate_group():
     from urban.benchmark import GROUPS, TERRAIN_CASES, intended_spec
-    assert len(TERRAIN_CASES) == 6 and len(GROUPS["all"]) == 26
+    assert len(TERRAIN_CASES) == 8 and len(GROUPS["all"]) == 28
     for case in TERRAIN_CASES:
         spec = ideal(case)
         assert all(spec_checks(spec, case["intent"]).values()), case["id"]
@@ -95,3 +95,26 @@ def test_terrain_oracle_runs():
     from urban.benchmark import TERRAIN_CASES
     res = oracle([c for c in TERRAIN_CASES if c["id"] in ("t02", "t06")], seeds=range(1), plants=FAKE_PLANTS)
     assert res == {"t02": [True], "t06": [True]}
+
+
+def test_waterfront_points_are_scored_and_judged():
+    from urban.benchmark import TERRAIN_CASES, intended_spec
+    port = next(c for c in TERRAIN_CASES if c["id"] == "t07")
+    spec = ideal(port)
+    assert spec["waterfront"]["kind"] == "harbour" and spec["river"]["bridges"] == "arch"
+    wrong = ideal(port)
+    wrong["waterfront"] = {"kind": "quay"}
+    wrong["river"]["bridges"] = "plain"
+    checks = spec_checks(wrong, port["intent"])
+    assert checks["waterfront"] is False and checks["bridges"] is False
+    assert intended_spec(wrong, port["intent"]).waterfront.kind == "harbour"
+    hill = ideal(next(c for c in TERRAIN_CASES if c["id"] == "t01"))
+    hill["terrain"] = {"kind": "coastal", "coast": "south"}
+    hill["waterfront"] = {"kind": "quay"}                 # judged on a hill: the waterfront is dropped, still valid
+    assert intended_spec(hill, TERRAIN_CASES[0]["intent"]).waterfront.kind == "none"
+
+
+def test_waterfront_oracle_runs():
+    from urban.benchmark import TERRAIN_CASES
+    res = oracle([c for c in TERRAIN_CASES if c["id"] in ("t07", "t08")], seeds=range(1), plants=FAKE_PLANTS)
+    assert res == {"t07": [True], "t08": [True]}

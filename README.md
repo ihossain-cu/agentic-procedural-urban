@@ -353,16 +353,32 @@ Measured on six towns per ground type (seeds 0–5, stand-in plants):
 
 The planner prompt maps "stone bridge", "arched bridge", "old bridge" and "medieval" to arch, and "modern bridge" and "concrete bridge" to beam.
 
+**Measurements and notes** (`urban/measure.py: measure_waterfront`, coastal towns only). The critic gets `measurements.waterfront`:
+
+- `shore_reach_m`: the median distance from the shore inside the town edge (the river mouth left out) to the nearest street, quay or promenade.
+- `waterfront_share`: the share of that shore within 20 m of one.
+- `kind`, and for a harbour its basin length, breakwater length and number of jetties.
+
+Calibrated on coastal towns with seeds 0–11 (coasts and relief varied, every fourth town without a river) and checked on seeds 12–23:
+
+| | none | promenade | quay or harbour |
+|---|---|---|---|
+| shore_reach_m, seeds 0–23 | 25–114 m | 11–47 m | 1.4–23 m |
+| waterfront_share, seeds 0–23 | 0.00–0.42 | 0.40–1.00 | 0.48–0.99 |
+
+When a waterfront is asked for, `compare_to_spec` notes when none was built (the shore does not run through the town), when less than 30% of the shore has a street or quay within 20 m, and when a harbour has no basin. A coastal town with no waterfront asked for gets no note. Its `shore_reach_m` is in the measurements, and the critic prompt tells it to set a waterfront when the description puts the town on the water.
+
 Limitations, stated plainly:
 
-- **Not rendered yet.** Blender is not installed in the container where this was built. The geometry is checked by tests (vertical wall faces facing the sea, founded below the dredged floor, ground under the quay; bridge faces planar and facing out, decks clear of the water, piers only in the channel, arches above the water), and the figures above are plan views.
+- **Rendered only in part.** Quay, promenade and harbour towns and the coastal town before the change were rendered in Blender 5.3.1 with Workbench on the project owner's machine, and looked right. Beam and arch bridges were not seen up close (the default cameras miss them), and Eevee and Cycles were not checked. Blender is not installed in the container where this was built. The geometry is checked by tests (vertical wall faces facing the sea, founded below the dredged floor, ground under the quay; bridge faces planar and facing out, decks clear of the water, piers only in the channel, arches above the water), and the figures above are plan views.
 - **Bridges are simple shapes.** There are no cutwaters on the piers, no voussoirs, and no railings other than solid parapets. The arch count comes from the span alone, not from the style of the town.
 - **Raised decks bring their approaches up too.** The street rises up to 3.4 m above the water. The whole edge from junction to junction ramps, and lots facing it are terraced to match. A bridge whose junctions are far from the river ramps gently but over a long way.
 - **On steep coasts the quay is high.** The harbour street follows the ground, so with steep relief the quay stands up to 11 m above the sea, with a wall of about 15 m.
 - **The layout is redrawn.** The harbour street's side streets draw from the same random sequence, so a coastal town with a waterfront is a different draw of the same town, not today's town with a quay added. On average it has more lots (172 against 128 over six seeds with stand-in plants), but one seed in six came out smaller.
 - **The shore beyond the town is left natural.** The harbour street stops at the last street that meets it.
 - **One basin, one shape.** A harbour always has one basin of the same size and one L-shaped breakwater. The basin is not cut into the land, and there are no boats, cranes, slipways or moorings. On a strongly curved shore the breakwater's run along the shore comes out shorter or longer (145–181 m over six towns).
-- **No measurement or note yet.** The critic sees the quay in the plan view, but no measurement reports how much of the shore the town reaches. That comes with the benchmark step.
+- **The share measure overlaps a little.** Without a waterfront, up to 42% of the shore can lie within 20 m of a street on some seeds, and with one as little as 40%. So the note fires only below 30%, which catches a missing waterfront but not a weak one.
+- **River-bank strips at the mouth** reach 50–100 m out into the sea in some towns (seen in the Blender renders). This predates the waterfront and is not fixed here.
 - **A bias at junctions** (found while building this, not fixed here): when the streets are graded, every junction's target height is raised to the river's water level at the nearest point of the river plus 1.2 m, however far away the junction is. In one coastal town (seed 5) this lifted junctions about 400 m from the river by up to 5 m. Harbour-street junctions are exempt. Fixing it for every street would change the recorded terrain towns, so it is left for a separate change.
 
 ## Materials and textures
@@ -448,7 +464,7 @@ For each description and configuration it records:
 
 Configurations: `full` (planner and critic, up to three revisions) and `planner_only` (no critic). The **oracle** generates each description's reference specification over several seeds: it meets the intent in 75% of towns (100 towns, 5 seeds), which is the ceiling for a planner without a critic. The rest are towns where the river, the main roads or chance squeeze a requested district, which is the critic's job.
 
-**Terrain descriptions.** Six more descriptions test terrain. They are a separate group (`--group terrain`), so the 20 town descriptions and their results above are unchanged:
+**Terrain descriptions.** Eight more descriptions test terrain and waterfronts. They are a separate group (`--group terrain`), so the 20 town descriptions and their results above are unchanged:
 
 | Case | Description | Intended terrain |
 |---|---|---|
@@ -456,12 +472,14 @@ Configurations: `full` (planner and critic, up to three revisions) and `planner_
 | t02 | a steep hill town climbing towards a castle hill to the north, with no river | hill town, steep, high ground north, no river |
 | t03 | a market town along a broad river valley, the land rising gently on both sides | valley, gentle, river |
 | t04 | a mill town in a steep, wooded river valley | valley, steep, woodland, river |
-| t05 | a harbour town on the south coast, where a river meets the sea | coastal, coast south, river |
+| t05 | a harbour town on the south coast, where a river meets the sea | coastal, coast south, river, waterfront harbour |
 | t06 | a seaside town looking east over the sea, with no river | coastal, coast east, no river |
+| t07 | a fishing port on the west coast with a harbour, where a river crossed by old stone bridges reaches the sea | coastal, coast west, river, waterfront harbour, arch bridges |
+| t08 | a seaside resort facing south, with a long promenade above a sandy beach and no river | coastal, coast south, no river, waterfront promenade |
 
-The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°) and woodland where stated. Intent is judged on the town by the terrain notes above. **Oracle: the reference specifications meet the intent in 30 of 30 towns (5 seeds, 36 s).** The town oracle is still 75 of 100.
+The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°), woodland, waterfront kind and bridge style where stated. Intent is judged on the town by the terrain and waterfront notes above. **Oracle: the reference specifications meet the intent in 40 of 40 towns (5 seeds, 49 s with real plants).** The town oracle is still 75 of 100. t07, t08 and t05's waterfront point were added after the agent run below, which covers t01–t06 without the waterfront point and has not been repeated.
 
-Agent results (gpt-5.6-luna, one run, run by the project owner):
+Agent results (gpt-5.6-luna, one run, run by the project owner, before the waterfront points):
 
 | Configuration | Planner score | Final score | Intent met | Critic rounds | Time per town |
 |---|---|---|---|---|---|
@@ -486,7 +504,7 @@ The planner read every terrain point correctly: kind, relief, hill-top and coast
 ```bash
 python -m urban.benchmark oracle --seeds 5                      # the ceiling, no LLM
 python -m urban.benchmark run --configs full planner_only       # 20 descriptions x 2 configs
-python -m urban.benchmark oracle --group terrain --seeds 5      # the 6 terrain descriptions
+python -m urban.benchmark oracle --group terrain --seeds 5      # the 8 terrain descriptions
 python -m urban.benchmark run --group terrain                   # needs an API key
 python -m urban.benchmark report eval/results/results.csv
 ```
@@ -572,7 +590,7 @@ urban/spec.py          city specification (Pydantic) and its mapping to generato
 urban/measure.py       district and terrain measurements, notes against the specification
 urban/mcp_server.py    MCP server: schema, validation, generation, rendering, export
 urban/agent/           LangGraph planner and critic agents, CLI
-urban/benchmark.py     planning benchmark: 20 town + 6 terrain descriptions, scores, oracle, report
+urban/benchmark.py     planning benchmark: 20 town + 8 terrain descriptions, scores, oracle, report
 blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views
 tests/                 placement, town layout, streets, blocks, mesh format, scene validation, runner
 ```
@@ -586,6 +604,6 @@ tests/                 placement, town layout, streets, blocks, mesh format, sce
 - **Planning agents (done):** planner and critic with measured notes, revert and approval guards.
 - **Benchmark (done):** with the critic, 20 of 20 descriptions produce a town that measures as intended, against 12 of 20 for the planner alone.
 - **Terrain (done):** hill towns, valleys, rolling ground and coasts, with streets that steer on the slope, graded streets, terraces, retaining walls, plants chosen by moisture and slope, optional woodland, terrain measurements and notes for the critic, and 6 terrain descriptions in the benchmark. With gpt-5.6-luna, all six terrain descriptions met the intent with or without the critic. Next: harder terrain descriptions that combine terrain with districts.
-- **Waterfronts (steps 1–3 done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, beam or arch bridges, and a harbour basin with a breakwater and jetties. Next: measurements, notes and benchmark descriptions for the waterfront.
+- **Waterfronts (done):** a harbour street along the shore with a quay or a promenade, river-bank streets at the mouth, quay and sea walls, beam or arch bridges, a harbour basin with a breakwater and jetties, waterfront measurements and notes, and two waterfront descriptions in the benchmark. Next: an agent run on t05, t07 and t08, and fixing the river-bank strips that reach out into the sea at a river mouth.
 - **Next:** human ratings of plan views as an independent check; more district kinds (industrial edges, market squares); larger cities with several historic cores.
 - **Measurement and evaluation:** street-graph and block statistics from top-down maps, and a synthetic district benchmark, following the benchmarks of the two generator projects.
