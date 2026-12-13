@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from urban.generate import TownSpec, make_generated_town
-from urban.geom2d import centroid, point_in_polygon
+from urban.geom2d import centroid, point_in_polygon, point_segment_distance
 from urban.scene import scene_payload
 from urban.spec import CitySpec, Terrain, to_town_spec, validate_city
 from urban.streets import StreetSettings, grow_streets
@@ -126,12 +126,23 @@ def test_streets_are_straight_grades_and_bridges_clear_the_water(tt):
     town, parts, _ = tt
     plan = parts["plan"]
     g = plan.graph
+    tg = parts["town_ground"]
     streets = _ground3(town, ("main", "local"))
     quads = [s for s in streets if len(s["points"]) == 4]
-    assert len(quads) == len(g.kind)
-    for q in quads:                                               # z along each side changes linearly: planar
-        a, b, c, d = (np.array(p) for p in q["points"])
-        assert np.allclose(a + c, b + d, atol=0.01)
+    assert len(quads) >= 4 * len(g.kind)                          # streets in pieces a few metres long
+    twist = np.array([abs(q["points"][0][2] + q["points"][2][2] - q["points"][1][2] - q["points"][3][2]) for q in quads])
+    assert np.percentile(twist, 99) < 0.25                        # pieces close to planar (bent only where a
+    assert np.median(twist) < 0.01                                # steep street meets a level one)
+    checked = 0                                                   # away from junctions: the street's own ramp
+    for (a, b) in g.kind:
+        pa, pb = g.nodes[a], g.nodes[b]
+        mid = ((pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2)
+        others = [e for e in g.edges_near(mid, mid, 40.0) if set(e) != {a, b}]
+        far = all(point_segment_distance(mid, g.nodes[x], g.nodes[y]) > 30.0 for x, y in others)
+        if far:
+            checked += 1
+            assert abs(tg.surface_z([mid])[0] - (tg.node_z[a] + tg.node_z[b]) / 2) < 0.01
+    assert checked >= 10
     if plan.river:                                                # a street over the water stays above it
         water = [w for w in town.ground if w["role"] == "water"]
         assert water and all(len(w["points"]) == 4 for w in water)
@@ -144,6 +155,32 @@ def test_streets_are_straight_grades_and_bridges_clear_the_water(tt):
             near = min((p[2] for w in water for p in w["points"] if math.dist(p[:2], mid) < 40), default=-math.inf)
             assert min(p[2] for p in q["points"]) >= near + FLOODPLAIN - 0.05
         assert bridges >= 1
+
+
+def test_streets_meet_without_steps(tt):
+    """Round every junction the street pieces and the junction pad overlap: where they do, they must be at
+    the same height (before this, each street was one planar slab and the pad a flat disc, and they
+    crossed with steps of up to 2.6 m at junctions on slopes)."""
+    from skimage.measure import points_in_poly
+
+    town, parts, _ = tt
+    g = parts["plan"].graph
+    pts = np.array([(g.nodes[v][0] + dx, g.nodes[v][1] + dy) for v, nb in g.adj.items() if len(nb) >= 2
+                    for dx in np.arange(-12, 12.1, 2.5) for dy in np.arange(-12, 12.1, 2.5)])
+    lo, hi = np.full(len(pts), np.inf), np.full(len(pts), -np.inf)
+    for gp in _ground3(town, ("main", "local")):
+        P = np.array(gp["points"])
+        box = (pts[:, 0] >= P[:, 0].min()) & (pts[:, 0] <= P[:, 0].max()) & (pts[:, 1] >= P[:, 1].min()) & (pts[:, 1] <= P[:, 1].max())
+        idx = np.flatnonzero(box)
+        if not len(idx):
+            continue
+        idx = idx[points_in_poly(pts[idx], P[:, :2])]
+        a, b, c = plane_fit(P)
+        z = a * pts[idx, 0] + b * pts[idx, 1] + c
+        lo[idx], hi[idx] = np.minimum(lo[idx], z), np.maximum(hi[idx], z)
+    spread = (hi - lo)[np.isfinite(lo) & (hi > lo)]
+    assert len(spread) > 500
+    assert np.percentile(spread, 99) < 0.1 and spread.max() < 0.35
 
 
 def test_lots_and_parks_are_flat_or_planar_terraces(tt):

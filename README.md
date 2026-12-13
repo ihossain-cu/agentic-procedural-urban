@@ -119,11 +119,18 @@ The river carves its own valley: a channel under the water, a flat floodplain 1.
 **How the town sits on it.** Towns on slopes are built in level pieces, and so is this one:
 
 - **Streets** are straight grades between junctions. Junction heights come from a sparse least-squares fit that stays close to the ground and keeps grades low.
+- **One street surface.** Streets, junctions, centre lines and sidewalks take their heights from one smooth surface over the street network (`TownGround.surface_z`): at each point, the graded centre-line heights of the streets nearby, blended by distance (Gaussian, 6 m). Along a street away from junctions it is exactly that street's ramp. Round a junction the streets' grades blend, so streets that meet at different grades join without steps. Streets are cut into pieces of about 4 m, and each junction is a fan of 12 triangles and a ring of 12 quads, all with their corners on that surface.
 - **Sidewalks** are cut into 8 m pieces, each a kerb above the street beside it.
 - **Lots** are flat terraces at the height of the street in front of them. A block whose lots differ by less than 1.2 m becomes one terrace.
 - **Parks** are tilted planes fitted to their streets.
 - **Retaining walls** (one shared mesh) close every step of more than 0.3 m between neighbouring terraces, or between a terrace and a sidewalk.
 - **The ground** is then cut and filled to sit 15 cm under every town surface, and it blends back to the natural slope within about 15 m. The river channel keeps its carved shape.
+
+![Junctions on the hill town before and after the street surface](docs/terrain_junctions.png)
+
+*Junctions in the hill town (seed 6) at eye level, before and after the street surface (Blender 5.3.1 Workbench, the `bpy` module in the container). Before, each street was one planar slab and each junction a flat disc, and where streets of different grades met they crossed as separate slabs with ledges. After, they meet as one surface. The ledge left of centre in the top row is the edge of the street where it is raised on a bank beside the river: the ground falls away there.*
+
+Where street pieces and junction pads overlap (points every 1.5 m within 24 m of every junction of the hill town, seed 6), their heights differed by 0.13 m at the median, 0.74 m at the 95th percentile and up to 2.6 m before; now by 0.004 m at the median, 0.024 m at the 95th percentile and 0.18 m at most. Junction heights, street grades, walls and every terrain measurement are unchanged (identical `stats["terrain"]` on three towns). The cost is more ground polygons (hill town seed 6: 3,574 → 17,469) and layout time (0.87 → 1.26 s; valley seed 4: 0.92 → 1.16 s). Where a short street as steep as 34% meets a level one, a 4 m piece bends by up to 0.86 m across its diagonal; 99% of pieces bend by less than 0.25 m.
 - **Buildings** stand on their lot's terrace. Each plant stands on the surface under it (lot, park or sidewalk), or on the ground mesh.
 
 Buildings and plants are unchanged, so this needs no new version of either generator.
@@ -477,6 +484,59 @@ The layout is unchanged by materials: same instances, positions, meshes and grou
 
 **Limitations.** Patterns are procedural only (no image textures). Leaf cards have no alpha cut-outs. Materials show only in Eevee and Cycles; the `top` plan view stays flat on purpose.
 
+## Fly-through video
+
+`python -m urban.generate --seeds 0 --flythrough` renders a short video of the town (12 s, 24 frames a second, 1280x720 by default) next to the still views. The camera comes in from beyond the town edge about 130 m up, glides down to cruise about 26 m above a main road into the centre, and ends circling the centre while looking at it.
+
+| Flat town (seed 0) | Hill town (seed 6) | Valley town (seed 4) |
+|---|---|---|
+| [![Fly-through of a flat town](docs/flythrough/town_flat_seed0.gif)](docs/flythrough/town_flat_seed0.mp4) | [![Fly-through of a hill town](docs/flythrough/town_hill_seed6.gif)](docs/flythrough/town_hill_seed6.mp4) | [![Fly-through of a valley town](docs/flythrough/town_valley_seed4.gif)](docs/flythrough/town_valley_seed4.mp4) |
+
+*12 s fly-throughs with full-detail plants (7.8–9.1 million faces), rendered in Eevee on an RTX 3090 at 1280x720 in about 80 s each. Click a preview for the video (960 px, H.264, 1.7–2.1 MB); the previews are GIFs at 400 px and 8 frames a second. The hill and valley towns include the smooth street surface described under Terrain.*
+
+**How it works** (`urban/flythrough.py`). The path is plain geometry on the generated town, so it is tested without Blender and the same town always gives the same flight:
+
+- **Route.** Shortest path on the street graph (main roads count at half the cost of local streets) from the main-road junction nearest 0.85 of the radius to the junction nearest the centre, extended outwards on the road's line for the approach. When the route comes within 0.22 of the radius of the centre, the camera turns onto a 160° circle round it. The plan path is smoothed over about 50 m, so corners are rounded.
+- **Height.** High at the start (0.32 of the radius above the ground), easing down to cruise height over the first 40% of the route, and 14 m higher for the circle. A clearance map (4 m cells) holds the top of every building and plant from their placed bounding boxes; the camera always stays at least 10 m above the tallest object within 18 m. On terrain, heights are above the ground mesh.
+- **Aim.** Along the route the camera looks at the road ahead, further ahead the higher it is (at least 80 m, about 20° down); during the circle it looks at the centre. Frames are spaced by distance, easing in at the start and out at the end.
+- **Scene format.** The flight goes into the scene as an optional camera, `cameras["flythrough"] = {"fps", "lens", "frames": [{"location", "target"}, ...]}`, checked by `urban.scene.scene_payload`. Towns carry no flight unless asked for one, so existing scenes and their hashes do not change.
+- **Blender.** View `flythrough` in `blender/build_scene.py` keys the camera once per frame (quaternions, kept on one side so it never spins the long way round), renders every frame to `flythrough/0001.png ...` with a sky background, and encodes `flythrough.mp4` (H.264) with `ffmpeg` if it is on the PATH, else with Blender's own encoder through the sequencer. If neither works the frames are kept and the stats say so.
+
+```bash
+python -m urban.generate --seeds 0 --flythrough                                    # flat town, 12 s
+python -m urban.generate --seeds 6 --terrain hill_town --flythrough --seconds 8    # hill town, 8 s
+python -m urban.generate --seeds 0 --flythrough --engine EEVEE --video-width 1920  # Eevee, full HD
+```
+
+```python
+from urban.flythrough import flight_path
+from urban.generate import TownSpec, make_generated_town
+from urban.scene import render_scene
+
+town, parts = make_generated_town(TownSpec(seed=0))
+town.cameras["flythrough"] = flight_path(town, parts["plan"], seconds=12, fps=24)
+render_scene(town.scene(), views=("flythrough",), resolution=1280)   # workspace/runs/<id>/flythrough.mp4
+```
+
+**Cost.** Planning the flight takes about 0.02–0.3 s. Rendering is the cost, and a GPU changes the best engine:
+
+| Where | Detail | Engine (16 samples) | Seconds a frame (1280x720) | 12 s video (288 frames) |
+|---|---|---|---|---|
+| Container, CPU only | low-poly plants, seed 0 | Workbench | 1.4 | about 7 min |
+| Container, CPU only | full-detail plants, seed 0 (7.8 M faces) | Workbench / Cycles / Eevee (64 samples) | 9.5 / 44 / 231 | |
+| RTX 3090, Blender 5.3.1 | full-detail plants, seed 0 | Cycles (OptiX) / Eevee | 2.67 / 0.42 (24-frame test) | |
+| RTX 3090, Blender 5.3.1 | full-detail plants, seed 0 (7.8 M faces) | Eevee | 0.23 | 74 s, 11 MB |
+| RTX 3090, Blender 5.3.1 | full-detail plants, hill town seed 6 (9.1 M faces) | Eevee | 0.26 | 82 s, 13.5 MB |
+
+With a GPU, use Eevee: `python -m urban.generate --seeds 0 --detail full --flythrough --engine EEVEE`. Without one, use Workbench. For video, Eevee and Cycles default to 16 samples (`--samples`), Cycles denoises and uses a GPU when there is one (OptiX, CUDA, HIP, Metal or oneAPI; `--device auto` in `blender/build_scene.py`).
+
+**Limitations.**
+
+- **The flat ground ends.** Flat towns have ground polygons only out to the town extent, so the edge of the green ground shows against the sky on the approach and at the horizon. Terrain towns have a ground mesh to the countryside edge.
+- **One kind of flight.** Always in over one main road and round the centre; there is no choice of street, no low street-level pass and no flight over the river or harbour. The camera does not check for bridges or terrain between it and its target, only for objects below and around it.
+- **Not exposed to agents.** The MCP `render_city` tool still renders stills only (`VIEWS` is unchanged); the video is a command-line and Python feature. Benchmark and measurement renders are unaffected.
+- **Eevee and Cycles.** Both full-detail videos were rendered in Eevee on an RTX 3090 and checked frame by frame: no black patches or missing objects. Cycles shaded overlapping junction discs on the same ground layer black; Eevee and Cycles now lift ground polygons by 0–3.5 mm by index (Workbench unchanged). On hill towns the junctions showed as sharp ledges at eye level (fixed since: see the street surface under Terrain), and the camera passes close to roofs and crowns at the end of the circle. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
+
 ## City specifications and the MCP server
 
 A town can be asked for in planner's terms (`urban/spec.py`), which is what the agents will write:
@@ -672,12 +732,13 @@ urban/bridges.py       bridge structures: beam (slab, piers, parapets) and arch 
 urban/furniture.py     street furniture, garden boundaries and the main square: meshes and placement
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
+urban/flythrough.py    the fly-through camera path: route, heights clear of roofs and crowns, aim
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
 urban/measure.py       district and terrain measurements, notes against the specification
 urban/mcp_server.py    MCP server: schema, validation, generation, rendering, export
 urban/agent/           LangGraph planner and critic agents, CLI
 urban/benchmark.py     planning benchmark: 20 town + 8 terrain descriptions, scores, oracle, report
-blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views
+blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views and the fly-through
 tests/                 placement, town layout, streets, blocks, mesh format, scene validation, runner
 ```
 

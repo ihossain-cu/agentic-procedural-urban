@@ -375,7 +375,7 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     town = Town(meshes, designs, instances, ground, footprints, extent, cameras, stats, outlines,
                 terrain=terrain_meshes, heightfield=hf)
     town.plant_catalog = catalog_args if plants is None else None    # stand-in plants cannot be rebuilt
-    return town, {"plan": plan, "blocks": blocks, "use": use, "lots": all_lots}
+    return town, {"plan": plan, "blocks": blocks, "use": use, "lots": all_lots, "town_ground": tg}
 
 
 def _with_finishes(designs: dict, materials: dict, rng: random.Random) -> dict:
@@ -844,34 +844,52 @@ def _ground_on_terrain(plan: StreetPlan, blocks: list[Block], use: dict, tg: Tow
                 if signed_area(quad) < 0:
                     quad, zq = quad[::-1], zq[::-1]
                 out.append(_poly3(quad, zq, color, dz, role, tg, surface=False))
-    for (a, b), kind in g.kind.items():
-        p, q = g.nodes[a], g.nodes[b]
-        u = unit(heading(p, q))
-        n = mul((-u[1], u[0]), WIDTH[kind] / 2)
-        quad = [add(p, mul(n, -1)), add(q, mul(n, -1)), add(q, n), add(p, n)]
-        za, zb = tg.node_z[a], tg.node_z[b]
-        out.append(_poly3(quad, [za, zb, zb, za], COLORS["main" if kind == "main" else "street"], Z[kind], kind, tg))
+    # streets, junctions and centre lines all take their heights from one smooth surface over the street
+    # network (TownGround.surface_z), cut into pieces a few metres long, so where streets of different
+    # grades meet they blend into each other instead of crossing as separate planar slabs
+    pieces, marks, pads, query = [], [], [], []           # every height asked of the surface at once
     for (a, b), kind in g.kind.items():
         p, q = g.nodes[a], g.nodes[b]
         L = dist(p, q)
         u = unit(heading(p, q))
+        n = mul((-u[1], u[0]), WIDTH[kind] / 2)
+        rows = max(1, int(math.ceil(L / STREET_PIECE)))
+        cols = max(1, int(math.ceil(WIDTH[kind] / STREET_PIECE)))
+        pieces.append((kind, rows, cols, len(query)))
+        query += [add(add(p, mul(u, L * i / rows)), mul(n, 2 * j / cols - 1)) for i in range(rows + 1) for j in range(cols + 1)]
         w = mul((-u[1], u[0]), 0.08)
         t = WIDTH[kind] / 2 + 3.0
         while t + 3.0 < L - WIDTH[kind] / 2 - 3.0:
             s0, s1 = add(p, mul(u, t)), add(p, mul(u, t + 3.0))
-            z0, z1 = tg.edge_z(a, b, s0), tg.edge_z(a, b, s1)
-            out.append(_poly3([add(s0, mul(w, -1)), add(s1, mul(w, -1)), add(s1, w), add(s0, w)], [z0, z1, z1, z0],
-                              COLORS["marking"], Z[kind] + 0.025, "marking", tg, surface=False))
+            marks.append((kind, [add(s0, mul(w, -1)), add(s1, mul(w, -1)), add(s1, w), add(s0, w)], len(query)))
+            query += [s0, s1]
             t += 9.0
     for v, nbrs in g.adj.items():
         if len(nbrs) < 2:
             continue
         kinds = [g.kind[g.key(v, w)] for w in nbrs]
         r = max(WIDTH[k] for k in kinds) / 2
-        k = "main" if "main" in kinds else "local"
         c = g.nodes[v]
-        disc = [add(c, mul(unit(2 * math.pi * i / 10), r)) for i in range(10)]
-        out.append(_poly3(disc, [tg.node_z[v]] * 10, COLORS["main" if k == "main" else "street"], Z[k] + 0.01, k, tg))
+        pads.append(("main" if "main" in kinds else "local", len(query)))
+        query += [c] + [add(c, mul(unit(2 * math.pi * i / PAD_SIDES), r * f)) for f in (0.5, 1.0) for i in range(PAD_SIDES)]
+    zq = tg.surface_z(query)
+    for kind, rows, cols, k0 in pieces:                   # each street in pieces a few metres long
+        color = COLORS["main" if kind == "main" else "street"]
+        at = lambda i, j: k0 + i * (cols + 1) + j
+        for i in range(rows):
+            for j in range(cols):
+                ks = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)]
+                out.append(_poly3([query[k] for k in ks], [zq[k] for k in ks], color, Z[kind], kind, tg))
+    for kind, quad, k0 in marks:
+        z0, z1 = zq[k0], zq[k0 + 1]
+        out.append(_poly3(quad, [z0, z1, z1, z0], COLORS["marking"], Z[kind] + 0.025, "marking", tg, surface=False))
+    for k, k0 in pads:                                    # a fan, then a ring of quads, on the same surface
+        color = COLORS["main" if k == "main" else "street"]
+        c, mid, rim = k0, [k0 + 1 + i for i in range(PAD_SIDES)], [k0 + 1 + PAD_SIDES + i for i in range(PAD_SIDES)]
+        for i in range(PAD_SIDES):
+            j = (i + 1) % PAD_SIDES
+            for ks in ([c, mid[i], mid[j]], [mid[i], rim[i], rim[j], mid[j]]):
+                out.append(_poly3([query[x] for x in ks], [zq[x] for x in ks], color, Z[k] + 0.01, k, tg))
     for b in blocks:
         u = use[b.id]
         if not b.sidewalk:
@@ -1002,6 +1020,7 @@ def _sidewalk_strips(ring: Polygon, width: float, tg: TownGround) -> list[dict]:
             continue
         m = mul((-(b[1] - a[1]) / L, (b[0] - a[0]) / L), width)      # inward for a counter-clockwise ring
         inner.append((add(a, m), add(b, m)))
+    items = []
     for i in range(n):
         if inner[i] is None:
             continue
@@ -1010,16 +1029,26 @@ def _sidewalk_strips(ring: Polygon, width: float, tg: TownGround) -> list[dict]:
         k = max(1, int(math.ceil(dist(a, b) / SIDEWALK_PIECE)))   # one block edge can run past several streets
         for j in range(k):
             t0, t1 = j / k, (j + 1) / k
-            quad = [_lerp(a, b, t0), _lerp(a, b, t1), _lerp(ia, ib, t1), _lerp(ia, ib, t0)]
-            zq = [tg.street_z(p) for p in quad[:2]]
-            out.append(_poly3(quad, zq + zq[::-1], COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+            items.append(("strip", [_lerp(a, b, t0), _lerp(a, b, t1), _lerp(ia, ib, t1), _lerp(ia, ib, t0)]))
         prev = inner[i - 1]
         if prev is not None and dist(prev[1], inner[i][0]) > 0.05:
             tri = [a, inner[i][0], prev[1]] if signed_area([a, inner[i][0], prev[1]]) > 0 else [a, prev[1], inner[i][0]]
-            out.append(_poly3(tri, [tg.street_z(a)] * 3, COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+            items.append(("corner", tri, a))
+    zs = tg.surface_z([p for it in items for p in (it[1][:2] if it[0] == "strip" else [it[2]])])
+    k = 0
+    for it in items:                                      # each at the height of the street beside it
+        if it[0] == "strip":
+            zq = zs[k:k + 2]
+            k += 2
+            out.append(_poly3(it[1], zq + zq[::-1], COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+        else:
+            out.append(_poly3(it[1], [zs[k]] * 3, COLORS["sidewalk"], Z["sidewalk"], "sidewalk", tg))
+            k += 1
     return out
 
 
+STREET_PIECE = 4.0         # on terrain, streets are cut into pieces about this size, each corner on the street surface
+PAD_SIDES = 12             # a junction on terrain is a fan of this many triangles
 BANK = 9.0                 # width of the green bank strip each side of the water, on the floodplain (m)
 SIDEWALK_PIECE = 8.0       # sidewalk strips are cut into pieces this long, each at the street's height beside it
 
@@ -1149,6 +1178,13 @@ def main() -> None:
     p.add_argument("--waterfront", choices=["none", "promenade", "quay", "harbour"], default="none",
                    help="coastal: a harbour street along the shore, with a quay or a promenade; harbour adds a "
                         "basin with a breakwater and jetties")
+    p.add_argument("--flythrough", action="store_true",
+                   help="also render a fly-through video (flythrough.mp4): in over a main road, then round the centre")
+    p.add_argument("--seconds", type=float, default=12.0, help="fly-through length (s)")
+    p.add_argument("--fps", type=int, default=24, help="fly-through frames per second")
+    p.add_argument("--video-width", type=int, default=1280, help="fly-through width in pixels (16:9)")
+    p.add_argument("--samples", type=int, default=None,
+                   help="Eevee / Cycles samples a pixel (fly-through default 16, denoised in Cycles)")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
@@ -1168,7 +1204,7 @@ def main() -> None:
         wf = None if args.waterfront == "none" else WaterfrontSettings(kind=args.waterfront)
         spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain, waterfront=wf,
                         bridges=None if args.bridges == "plain" else args.bridges)
-        town, _ = make_generated_town(spec)
+        town, parts = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
               f"({s['building_designs']} designs), {s['plants']} plants, {s['lots']} lots, "
@@ -1195,6 +1231,21 @@ def main() -> None:
                   f"render {st['render_seconds']} s, total {time.time() - t1:.1f} s")
             for view, path in res.renders.items():
                 print(f"   {view}: {path}")
+        if args.flythrough:
+            from .flythrough import flight_path
+            from .scene import render_scene
+            t1 = time.time()
+            town.cameras["flythrough"] = flight_path(town, parts["plan"], seconds=args.seconds, fps=args.fps)
+            tag = "" if terrain is None else f"_{args.terrain}"
+            res = render_scene(town.scene(), Path(args.workspace), views=("flythrough",), resolution=args.video_width,
+                               engine=args.engine, run_id=f"flythrough_{seed}{tag}",
+                               timeout_s=max(600, int(60 * args.seconds * args.fps)),
+                               samples=args.samples or (16 if args.engine != "WORKBENCH" else None), device="auto")
+            v = res.stats["flythrough"]
+            print(f"   fly-through: {v['frames']} frames at {v['size'][0]}x{v['size'][1]}, {res.stats.get('engine')} "
+                  f"{res.stats.get('device', '')}, {v['frame_seconds']} s a frame, "
+                  f"total {time.time() - t1:.0f} s")
+            print(f"   video: {v['video'] or 'no encoder found; frames in ' + v['frames_dir']}")
 
 
 if __name__ == "__main__":
