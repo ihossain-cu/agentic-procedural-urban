@@ -477,6 +477,49 @@ The layout is unchanged by materials: same instances, positions, meshes and grou
 
 **Limitations.** Patterns are procedural only (no image textures). Leaf cards have no alpha cut-outs. Materials show only in Eevee and Cycles; the `top` plan view stays flat on purpose.
 
+## Fly-through video
+
+`python -m urban.generate --seeds 0 --flythrough` renders a short video of the town (12 s, 24 frames a second, 1280x720 by default) next to the still views. The camera comes in from beyond the town edge about 130 m up, glides down to cruise about 26 m above a main road into the centre, and ends circling the centre while looking at it.
+
+![Six frames of the fly-through of town seed 0](docs/flythrough_frames.png)
+
+![Six frames of the fly-through of the hill town, seed 6](docs/flythrough_frames_hill.png)
+
+*Frames 1, 50, 100, 150, 200 and 288 of the fly-throughs of town seed 0 (flat, top) and the hill town seed 6 (bottom). Blender 5.3.1 Workbench, the `bpy` module in the container.*
+
+**How it works** (`urban/flythrough.py`). The path is plain geometry on the generated town, so it is tested without Blender and the same town always gives the same flight:
+
+- **Route.** Shortest path on the street graph (main roads count at half the cost of local streets) from the main-road junction nearest 0.85 of the radius to the junction nearest the centre, extended outwards on the road's line for the approach. When the route comes within 0.22 of the radius of the centre, the camera turns onto a 160° circle round it. The plan path is smoothed over about 50 m, so corners are rounded.
+- **Height.** High at the start (0.32 of the radius above the ground), easing down to cruise height over the first 40% of the route, and 14 m higher for the circle. A clearance map (4 m cells) holds the top of every building and plant from their placed bounding boxes; the camera always stays at least 10 m above the tallest object within 18 m. On terrain, heights are above the ground mesh.
+- **Aim.** Along the route the camera looks at the road ahead, further ahead the higher it is (at least 80 m, about 20° down); during the circle it looks at the centre. Frames are spaced by distance, easing in at the start and out at the end.
+- **Scene format.** The flight goes into the scene as an optional camera, `cameras["flythrough"] = {"fps", "lens", "frames": [{"location", "target"}, ...]}`, checked by `urban.scene.scene_payload`. Towns carry no flight unless asked for one, so existing scenes and their hashes do not change.
+- **Blender.** View `flythrough` in `blender/build_scene.py` keys the camera once per frame (quaternions, kept on one side so it never spins the long way round), renders every frame to `flythrough/0001.png ...` with a sky background, and encodes `flythrough.mp4` (H.264) with `ffmpeg` if it is on the PATH, else with Blender's own encoder through the sequencer. If neither works the frames are kept and the stats say so.
+
+```bash
+python -m urban.generate --seeds 0 --flythrough                                    # flat town, 12 s
+python -m urban.generate --seeds 6 --terrain hill_town --flythrough --seconds 8    # hill town, 8 s
+python -m urban.generate --seeds 0 --flythrough --engine EEVEE --video-width 1920  # Eevee, full HD
+```
+
+```python
+from urban.flythrough import flight_path
+from urban.generate import TownSpec, make_generated_town
+from urban.scene import render_scene
+
+town, parts = make_generated_town(TownSpec(seed=0))
+town.cameras["flythrough"] = flight_path(town, parts["plan"], seconds=12, fps=24)
+render_scene(town.scene(), views=("flythrough",), resolution=1280)   # workspace/runs/<id>/flythrough.mp4
+```
+
+**Cost.** Planning the flight takes about 0.02–0.3 s. Rendering is the cost: in the container (CPU, Workbench, 1280x720) a frame took 1.4 s for town seed 0 (flat, about 1.0 million faces) and 1.9 s for the hill town seed 6, so a 12 s video (288 frames) takes about 7 and 9 minutes, plus 7–8 s to encode. The two videos are 7.3 and 8.5 MB.
+
+**Limitations.**
+
+- **The flat ground ends.** Flat towns have ground polygons only out to the town extent, so the edge of the green ground shows against the sky on the approach and at the horizon. Terrain towns have a ground mesh to the countryside edge.
+- **One kind of flight.** Always in over one main road and round the centre; there is no choice of street, no low street-level pass and no flight over the river or harbour. The camera does not check for bridges or terrain between it and its target, only for objects below and around it.
+- **Not exposed to agents.** The MCP `render_city` tool still renders stills only (`VIEWS` is unchanged); the video is a command-line and Python feature. Benchmark and measurement renders are unaffected.
+- **Checked in Workbench only.** Eevee and Cycles read the same animated camera but were not rendered here. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
+
 ## City specifications and the MCP server
 
 A town can be asked for in planner's terms (`urban/spec.py`), which is what the agents will write:
@@ -672,12 +715,13 @@ urban/bridges.py       bridge structures: beam (slab, piers, parapets) and arch 
 urban/furniture.py     street furniture, garden boundaries and the main square: meshes and placement
 urban/designs.py       building designs per kind (house, rowhouse, commercial, civic, mall) via the buildings project
 urban/generate.py      the whole town: land use, lots, buildings, plants, ground, cameras; command line
+urban/flythrough.py    the fly-through camera path: route, heights clear of roofs and crowns, aim
 urban/spec.py          city specification (Pydantic) and its mapping to generator settings
 urban/measure.py       district and terrain measurements, notes against the specification
 urban/mcp_server.py    MCP server: schema, validation, generation, rendering, export
 urban/agent/           LangGraph planner and critic agents, CLI
 urban/benchmark.py     planning benchmark: 20 town + 8 terrain descriptions, scores, oracle, report
-blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views
+blender/build_scene.py writes the meshes, ground and instances in Blender and renders the views and the fly-through
 tests/                 placement, town layout, streets, blocks, mesh format, scene validation, runner
 ```
 

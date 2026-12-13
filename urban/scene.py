@@ -6,6 +6,7 @@ A scene is plain JSON, so any renderer or engine can read it:
      "instances": [{"key": "<key>", "placement": {"x", "y", "rotation_deg", "scale"}}, ...],
      "ground":    [{"points": [[x, y], ...], "color": "#rrggbb", "z": 0.0, "role": "street"}, ...],
      "cameras":   {"street": {"location": [x, y, z], "target": [x, y, z]}},       # optional
+                  # optional "flythrough": {"fps", "lens", "frames": [{"location", "target"}, ...]}
      "terrain":   [raw mesh, ...]}                                                # optional
 
 Instances with the same key share one mesh in Blender (linked duplicates), so a town of thousands of
@@ -36,6 +37,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "blender" / "build_scene.py"
 VIEWS = ("aerial", "top", "street")
+VIDEO_VIEWS = ("flythrough",)          # an animation: needs cameras["flythrough"] (urban.flythrough)
 REQUIRED = {"verts", "faces", "face_materials", "materials"}
 
 
@@ -105,6 +107,9 @@ def scene_payload(meshes: dict[str, dict], instances: list[tuple[str, dict]], gr
             raise ValueError(f"instance of {k!r}: placement tint must be three numbers from -0.5 to 0.5")
         if "wear" in p and not (math.isfinite(p["wear"]) and abs(p["wear"]) <= 1):
             raise ValueError(f"instance of {k!r}: placement wear must be a number from -1 to 1")
+    if cameras and "flythrough" in cameras:
+        from .flythrough import check_flight
+        check_flight(cameras["flythrough"])
     for n, m in enumerate(terrain or []):
         _check_mesh(f"terrain {n}", m)
     used = {k for k, _ in instances}
@@ -129,10 +134,13 @@ def blender_executable() -> str:
 def render_scene(scene: dict, workspace: Path = Path("workspace"), views=("aerial", "top"), resolution: int = 1600,
                  engine: str = "WORKBENCH", run_id: str | None = None, save_blend: Path | None = None,
                  timeout_s: int = 600) -> RenderResult:
-    """Render a scene payload in one headless Blender process."""
-    bad = [v for v in views if v not in VIEWS]
+    """Render a scene payload in one headless Blender process. View "flythrough" renders the scene's
+    flight (urban.flythrough) as PNG frames and flythrough.mp4; resolution is then the video's width."""
+    bad = [v for v in views if v not in VIEWS + VIDEO_VIEWS]
     if bad:
-        raise ValueError(f"unknown views {bad}; choose from {list(VIEWS)}")
+        raise ValueError(f"unknown views {bad}; choose from {list(VIEWS + VIDEO_VIEWS)}")
+    if "flythrough" in views and "flythrough" not in (scene.get("cameras") or {}):
+        raise ValueError('view "flythrough" needs a flight: set cameras["flythrough"] = urban.flythrough.flight_path(town, plan)')
     run_id = run_id or f"scene_{uuid.uuid4().hex[:8]}"
     out_dir = Path(workspace).resolve() / "runs" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)

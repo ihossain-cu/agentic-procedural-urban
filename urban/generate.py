@@ -1149,6 +1149,11 @@ def main() -> None:
     p.add_argument("--waterfront", choices=["none", "promenade", "quay", "harbour"], default="none",
                    help="coastal: a harbour street along the shore, with a quay or a promenade; harbour adds a "
                         "basin with a breakwater and jetties")
+    p.add_argument("--flythrough", action="store_true",
+                   help="also render a fly-through video (flythrough.mp4): in over a main road, then round the centre")
+    p.add_argument("--seconds", type=float, default=12.0, help="fly-through length (s)")
+    p.add_argument("--fps", type=int, default=24, help="fly-through frames per second")
+    p.add_argument("--video-width", type=int, default=1280, help="fly-through width in pixels (16:9)")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
@@ -1168,7 +1173,7 @@ def main() -> None:
         wf = None if args.waterfront == "none" else WaterfrontSettings(kind=args.waterfront)
         spec = TownSpec(streets=spec_streets, seed=seed, plant_detail=args.detail, terrain=terrain, waterfront=wf,
                         bridges=None if args.bridges == "plain" else args.bridges)
-        town, _ = make_generated_town(spec)
+        town, parts = make_generated_town(spec)
         s = town.stats
         print(f"seed {seed}: {time.time() - t0:.1f} s | {s.get('buildings', 0)} buildings "
               f"({s['building_designs']} designs), {s['plants']} plants, {s['lots']} lots, "
@@ -1195,6 +1200,19 @@ def main() -> None:
                   f"render {st['render_seconds']} s, total {time.time() - t1:.1f} s")
             for view, path in res.renders.items():
                 print(f"   {view}: {path}")
+        if args.flythrough:
+            from .flythrough import flight_path
+            from .scene import render_scene
+            t1 = time.time()
+            town.cameras["flythrough"] = flight_path(town, parts["plan"], seconds=args.seconds, fps=args.fps)
+            tag = "" if terrain is None else f"_{args.terrain}"
+            res = render_scene(town.scene(), Path(args.workspace), views=("flythrough",), resolution=args.video_width,
+                               engine=args.engine, run_id=f"flythrough_{seed}{tag}",
+                               timeout_s=max(600, int(30 * args.seconds * args.fps)))
+            v = res.stats["flythrough"]
+            print(f"   fly-through: {v['frames']} frames at {v['size'][0]}x{v['size'][1]}, {v['frame_seconds']} s a frame, "
+                  f"total {time.time() - t1:.0f} s")
+            print(f"   video: {v['video'] or 'no encoder found; frames in ' + v['frames_dir']}")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,9 @@
 scene.json: {"meshes": {key: raw mesh}, "instances": [{"key", "placement"}], "ground": [polygons],
              "cameras": {"street": {"location": [x, y, z], "target": [x, y, z], "lens": 24}},  (optional)
              "terrain": [raw mesh in world coordinates]}                                   (optional)
+View "flythrough" plays cameras["flythrough"] = {"fps", "lens", "frames": [{"location", "target"}, ...]}
+(urban.flythrough) as an animated camera: it renders every frame to flythrough/0001.png ... and, with
+ffmpeg on the PATH or Blender's own encoder, flythrough.mp4. The resolution is the video's width (16:9).
 Every mesh is written once; instances are linked duplicates. Ground points are [x, y] (flat, at the
 polygon's "z") or [x, y, z] (on terrain; "z" is then an offset); placement "z" is the base height
 (default 0). Writes the renders and stats.json.
@@ -162,6 +165,79 @@ def make_camera(bounds, view, custom=None):
     return cam
 
 
+def make_flight_camera(flight):
+    """An animated camera: one location and rotation key per frame (quaternions kept on one side, so the
+    interpolation never spins the long way round)."""
+    cam_data = bpy.data.cameras.new("cam_flythrough")
+    cam = bpy.data.objects.new("cam_flythrough", cam_data)
+    bpy.context.scene.collection.objects.link(cam)
+    cam_data.lens = flight.get("lens", 28.0)
+    cam_data.clip_start = 0.5
+    cam_data.clip_end = 6000.0
+    cam.rotation_mode = "QUATERNION"
+    prev = None
+    for n, fr in enumerate(flight["frames"], start=1):
+        loc, tgt = Vector(fr["location"]), Vector(fr["target"])
+        q = (tgt - loc).to_track_quat("-Z", "Y")
+        if prev is not None and q.dot(prev) < 0:
+            q.negate()
+        prev = q
+        cam.location = loc
+        cam.rotation_quaternion = q
+        cam.keyframe_insert("location", frame=n)
+        cam.keyframe_insert("rotation_quaternion", frame=n)
+    return cam
+
+
+def encode_video(scene, frames_dir, n, fps, out):
+    """flythrough.mp4 from the PNG frames: ffmpeg if it is on the PATH, else Blender's own encoder through
+    the sequencer (no 3-D render again). Returns the path, or None if neither works."""
+    import shutil
+    import subprocess
+    exe = shutil.which("ffmpeg")
+    if exe:
+        cmd = [exe, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", os.path.join(frames_dir, "%04d.png"),
+               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", out]
+        if subprocess.run(cmd).returncode == 0 and os.path.exists(out):
+            return out
+    try:
+        vscene = bpy.data.scenes.new("encode")
+        vscene.render.resolution_x, vscene.render.resolution_y = scene.render.resolution_x, scene.render.resolution_y
+        vscene.render.resolution_percentage = 100
+        vscene.render.fps = fps
+        vscene.frame_start, vscene.frame_end = 1, n
+        ed = vscene.sequence_editor_create()
+        strips = ed.strips if hasattr(ed, "strips") else ed.sequences      # Blender 5 renamed sequences
+        files = [f"{i:04d}.png" for i in range(1, n + 1)]
+        strip = strips.new_image("frames", os.path.join(frames_dir, files[0]), 1, 1)
+        for f in files[1:]:
+            strip.elements.append(f)
+        strip.frame_final_duration = n
+        im = vscene.render.image_settings
+        if hasattr(im, "media_type"):                  # Blender 5: images and videos are separate kinds
+            im.media_type = "VIDEO"
+        im.file_format = "FFMPEG"
+        vscene.render.ffmpeg.format = "MPEG4"
+        vscene.render.ffmpeg.codec = "H264"
+        vscene.render.ffmpeg.constant_rate_factor = "HIGH"
+        vscene.render.filepath = out
+        vscene.render.use_sequencer = True
+        _render_animation(vscene)
+        for cand in (out, out + "0001-%04d.mp4" % n):
+            if os.path.exists(cand):
+                if cand != out:
+                    os.replace(cand, out)
+                return out
+    except Exception as exc:                            # keep the frames; say why there is no video
+        print(f"flythrough: no video encoder ({exc}); frames are in {frames_dir}")
+    return None
+
+
+def _render_animation(vscene):
+    with bpy.context.temp_override(scene=vscene):
+        bpy.ops.render.render(animation=True, scene=vscene.name)
+
+
 def setup_render(scene, engine, res):
     if engine == "WORKBENCH":
         scene.render.engine = "BLENDER_WORKBENCH"
@@ -199,6 +275,35 @@ def setup_render(scene, engine, res):
         scene.view_settings.view_transform = "Standard"
     except TypeError:
         pass
+
+
+def render_flight(scene, args, flight):
+    """Every frame of the flight to PNG, then the video. Eye level and low flight see the horizon, so the
+    background is sky, as in the street view."""
+    n, fps = len(flight["frames"]), int(flight.get("fps", 24))
+    scene.camera = make_flight_camera(flight)
+    scene.frame_start, scene.frame_end = 1, n
+    scene.render.fps = fps
+    scene.render.resolution_x = args.resolution
+    scene.render.resolution_y = 2 * round(args.resolution * 9 / 32)          # 16:9, even for the encoder
+    if args.engine == "WORKBENCH":
+        scene.display.shading.light = "STUDIO"
+    scene.render.film_transparent = False
+    set_world_color(scene, (0.52, 0.68, 0.86))
+    frames_dir = os.path.abspath(os.path.join(args.out_dir, "flythrough"))
+    os.makedirs(frames_dir, exist_ok=True)
+    scene.render.image_settings.color_mode = "RGB"
+    t = time.time()
+    for f in range(1, n + 1):
+        scene.frame_set(f)
+        scene.render.filepath = os.path.join(frames_dir, f"{f:04d}.png")
+        bpy.ops.render.render(write_still=True)
+    t_frames = time.time() - t
+    scene.render.image_settings.color_mode = "RGBA"
+    out = encode_video(scene, frames_dir, n, fps, os.path.abspath(os.path.join(args.out_dir, "flythrough.mp4")))
+    return {"frames": n, "fps": fps, "frames_dir": frames_dir, "video": out,
+            "size": [scene.render.resolution_x, scene.render.resolution_y],
+            "frame_seconds": round(t_frames / n, 3), "encode_seconds": round(time.time() - t - t_frames, 2)}
 
 
 def main():
@@ -247,7 +352,15 @@ def main():
     setup_render(scene, args.engine, args.resolution)
     t1 = time.time()
     renders = {}
+    video = {}
     for view in [v.strip() for v in args.views.split(",") if v.strip()]:
+        if view == "flythrough":
+            flight = (spec.get("cameras") or {}).get("flythrough")
+            if not flight:
+                raise ValueError('view "flythrough" needs cameras["flythrough"] in the scene (urban.flythrough)')
+            video = render_flight(scene, args, flight)
+            renders[view] = video.get("video") or video["frames_dir"]
+            continue
         scene.camera = make_camera(bounds, view, (spec.get("cameras") or {}).get(view))
         if args.engine == "WORKBENCH":                   # a map reads best in true, flat colours
             scene.display.shading.light = "FLAT" if view == "top" else "STUDIO"
@@ -259,6 +372,7 @@ def main():
         scene.render.filepath = path
         bpy.ops.render.render(write_still=True)
         renders[view] = path
+    scene.render.resolution_x = scene.render.resolution_y = args.resolution
     t_render = time.time() - t1
     if args.save_blend:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.save_blend))
@@ -271,6 +385,7 @@ def main():
             "terrain_meshes": len(spec.get("terrain") or []),
             "build_seconds": round(t_build, 2), "render_seconds": round(t_render, 2),
             "blender_version": bpy.app.version_string,
+            **({"flythrough": video} if video else {}),
         }, fh, indent=2)
 
 
