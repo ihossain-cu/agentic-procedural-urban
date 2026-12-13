@@ -473,7 +473,7 @@ The layout is unchanged by materials: same instances, positions, meshes and grou
 
 **Cost.** Generating the default town (seed 0) takes 0.86 s flat and 1.10 s with `style: auto` (building UVs for every design). Rendering the example street above (6 buildings, 7 full-detail trees, 1,100 px, 64 samples) takes 73 s in Cycles on the CPU, against 56 s with flat colours. A hill town of radius 250 m renders in Workbench in 2.5 s either way, with 0 pixels different.
 
-**Versions.** Needs pba 0.4 and flora 0.7 (pinned in `requirements.txt`). The three `blender/pbr_materials.py` files must be the same, which a test checks when the generators are installed side by side.
+**Versions.** Needs pba 0.4 or later and flora 0.7; `requirements.txt` pins pba 0.8 and flora 0.7. The three `blender/pbr_materials.py` files must be the same, which a test checks when the generators are installed side by side.
 
 **Limitations.** Patterns are procedural only (no image textures). Leaf cards have no alpha cut-outs. Materials show only in Eevee and Cycles; the `top` plan view stays flat on purpose.
 
