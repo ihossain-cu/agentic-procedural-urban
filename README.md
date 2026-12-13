@@ -488,11 +488,11 @@ The layout is unchanged by materials: same instances, positions, meshes and grou
 
 `python -m urban.generate --seeds 0 --flythrough` renders a short video of the town (12 s, 24 frames a second, 1280x720 by default) next to the still views. The camera comes in from beyond the town edge about 130 m up, glides down to cruise about 26 m above a main road into the centre, and ends circling the centre while looking at it.
 
-![Six frames of the fly-through of town seed 0](docs/flythrough_frames.png)
+| Flat town (seed 0) | Hill town (seed 6) | Valley town (seed 4) |
+|---|---|---|
+| [![Fly-through of a flat town](docs/flythrough/town_flat_seed0.gif)](docs/flythrough/town_flat_seed0.mp4) | [![Fly-through of a hill town](docs/flythrough/town_hill_seed6.gif)](docs/flythrough/town_hill_seed6.mp4) | [![Fly-through of a valley town](docs/flythrough/town_valley_seed4.gif)](docs/flythrough/town_valley_seed4.mp4) |
 
-![Six frames of the fly-through of the hill town, seed 6](docs/flythrough_frames_hill.png)
-
-*Frames 1, 50, 100, 150, 200 and 288 of the fly-throughs of town seed 0 (flat, top) and the hill town seed 6 (bottom). Blender 5.3.1 Workbench, the `bpy` module in the container.*
+*12 s fly-throughs with full-detail plants (7.8–9.1 million faces), rendered in Eevee on an RTX 3090 at 1280x720 in about 80 s each. Click a preview for the video (960 px, H.264, 1.7–2.1 MB); the previews are GIFs at 400 px and 8 frames a second. The hill and valley towns include the smooth street surface described under Terrain.*
 
 **How it works** (`urban/flythrough.py`). The path is plain geometry on the generated town, so it is tested without Blender and the same town always gives the same flight:
 
