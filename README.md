@@ -119,11 +119,18 @@ The river carves its own valley: a channel under the water, a flat floodplain 1.
 **How the town sits on it.** Towns on slopes are built in level pieces, and so is this one:
 
 - **Streets** are straight grades between junctions. Junction heights come from a sparse least-squares fit that stays close to the ground and keeps grades low.
+- **One street surface.** Streets, junctions, centre lines and sidewalks take their heights from one smooth surface over the street network (`TownGround.surface_z`): at each point, the graded centre-line heights of the streets nearby, blended by distance (Gaussian, 6 m). Along a street away from junctions it is exactly that street's ramp. Round a junction the streets' grades blend, so streets that meet at different grades join without steps. Streets are cut into pieces of about 4 m, and each junction is a fan of 12 triangles and a ring of 12 quads, all with their corners on that surface.
 - **Sidewalks** are cut into 8 m pieces, each a kerb above the street beside it.
 - **Lots** are flat terraces at the height of the street in front of them. A block whose lots differ by less than 1.2 m becomes one terrace.
 - **Parks** are tilted planes fitted to their streets.
 - **Retaining walls** (one shared mesh) close every step of more than 0.3 m between neighbouring terraces, or between a terrace and a sidewalk.
 - **The ground** is then cut and filled to sit 15 cm under every town surface, and it blends back to the natural slope within about 15 m. The river channel keeps its carved shape.
+
+![Junctions on the hill town before and after the street surface](docs/terrain_junctions.png)
+
+*Junctions in the hill town (seed 6) at eye level, before and after the street surface (Blender 5.3.1 Workbench, the `bpy` module in the container). Before, each street was one planar slab and each junction a flat disc, and where streets of different grades met they crossed as separate slabs with ledges. After, they meet as one surface. The ledge left of centre in the top row is the edge of the street where it is raised on a bank beside the river: the ground falls away there.*
+
+Where street pieces and junction pads overlap (points every 1.5 m within 24 m of every junction of the hill town, seed 6), their heights differed by 0.13 m at the median, 0.74 m at the 95th percentile and up to 2.6 m before; now by 0.004 m at the median, 0.024 m at the 95th percentile and 0.18 m at most. Junction heights, street grades, walls and every terrain measurement are unchanged (identical `stats["terrain"]` on three towns). The cost is more ground polygons (hill town seed 6: 3,574 → 17,469) and layout time (0.87 → 1.26 s; valley seed 4: 0.92 → 1.16 s). Where a short street as steep as 34% meets a level one, a 4 m piece bends by up to 0.86 m across its diagonal; 99% of pieces bend by less than 0.25 m.
 - **Buildings** stand on their lot's terrace. Each plant stands on the surface under it (lot, park or sidewalk), or on the ground mesh.
 
 Buildings and plants are unchanged, so this needs no new version of either generator.
@@ -528,7 +535,7 @@ With a GPU, use Eevee: `python -m urban.generate --seeds 0 --detail full --flyth
 - **The flat ground ends.** Flat towns have ground polygons only out to the town extent, so the edge of the green ground shows against the sky on the approach and at the horizon. Terrain towns have a ground mesh to the countryside edge.
 - **One kind of flight.** Always in over one main road and round the centre; there is no choice of street, no low street-level pass and no flight over the river or harbour. The camera does not check for bridges or terrain between it and its target, only for objects below and around it.
 - **Not exposed to agents.** The MCP `render_city` tool still renders stills only (`VIEWS` is unchanged); the video is a command-line and Python feature. Benchmark and measurement renders are unaffected.
-- **Eevee and Cycles.** Both full-detail videos were rendered in Eevee on an RTX 3090 and checked frame by frame: no black patches or missing objects. Cycles shaded overlapping junction discs on the same ground layer black; Eevee and Cycles now lift ground polygons by 0–3.5 mm by index (Workbench unchanged). On hill towns the graded junction pads show as sharp ledges at eye level in Eevee, and the camera passes close to roofs and crowns at the end of the circle. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
+- **Eevee and Cycles.** Both full-detail videos were rendered in Eevee on an RTX 3090 and checked frame by frame: no black patches or missing objects. Cycles shaded overlapping junction discs on the same ground layer black; Eevee and Cycles now lift ground polygons by 0–3.5 mm by index (Workbench unchanged). On hill towns the junctions showed as sharp ledges at eye level (fixed since: see the street surface under Terrain), and the camera passes close to roofs and crowns at the end of the circle. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
 
 ## City specifications and the MCP server
 

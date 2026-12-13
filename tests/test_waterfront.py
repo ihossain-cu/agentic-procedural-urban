@@ -73,7 +73,11 @@ def make(**kw):
 def test_towns_without_a_waterfront_are_unchanged():
     """Terrain towns recorded before waterfronts existed (tests/data/terrain_scene_sha256.json). The three
     coastal towns with a river were re-recorded once, when river-bank strips stopped at the shore: that
-    change removed only the 5-7 bank strips that lay out over the sea and nothing else. The exact hash holds on the machine that recorded it; elsewhere the last bit of a float can differ (another numpy,
+    change removed only the 5-7 bank strips that lay out over the sea and nothing else. All six were
+    re-recorded again when streets on terrain were cut into pieces on one smooth street surface (smooth
+    junctions): more street polygons, slightly different street, sidewalk and plant heights near junctions,
+    and the ground conformed under them; the layout, junction heights and instance positions in plan did not
+    change. The exact hash holds on the machine that recorded it; elsewhere the last bit of a float can differ (another numpy,
     scipy or libm), so the scene's signature (counts and rounded coordinate sums) must match instead."""
     ref = json.loads(DATA.read_text())
     sigs = json.loads(SIGS.read_text())

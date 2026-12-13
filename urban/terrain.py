@@ -34,6 +34,7 @@ COLORS = {"country": "#9fb57f", "bank": "#8fae6a", "wall": "#9a9184", "water": "
 
 WALL_MIN = 0.3          # smallest height step that gets a retaining wall (m)
 BLOCK_FLAT = 1.2        # a block whose lot terraces differ by less than this becomes one terrace (m)
+SURFACE_SIGMA = 6.0      # street surface: how far (m) a street's grade reaches into its neighbours at a junction
 SINK = 0.15             # the ground sits this far under the town surfaces (m)
 BLEND = 15.0            # distance over which cut and fill blend back to natural ground (m)
 FLOODPLAIN = 1.2        # river banks stand this far above the water (m)
@@ -361,6 +362,35 @@ def plane_fit(pts3) -> tuple[float, float, float]:
     return float(sol[0]), float(sol[1]), float(sol[2])
 
 
+def plane_fits(surfaces) -> list[tuple[float, float, float]]:
+    """plane_fit for many polygons at once (the same planes, to rounding): polygons with the same number
+    of points are solved together."""
+    out: list = [None] * len(surfaces)
+    by_n: dict = {}
+    for k, s in enumerate(surfaces):
+        by_n.setdefault(len(s), []).append(k)
+    for n, idx in by_n.items():
+        if n < 3:
+            for k in idx:
+                out[k] = (0.0, 0.0, float(surfaces[k][0][2]))
+            continue
+        P = np.array([[p[:3] for p in surfaces[k]] for k in idx], dtype=float)       # (m, n, 3)
+        x, y, z = P[..., 0], P[..., 1], P[..., 2]
+        cx, cy, cz = x.mean(1, keepdims=True), y.mean(1, keepdims=True), z.mean(1, keepdims=True)
+        X, Y, Zc = x - cx, y - cy, z - cz                                              # centred: well conditioned
+        sxx, sxy, syy = (X * X).sum(1), (X * Y).sum(1), (Y * Y).sum(1)
+        sxz, syz = (X * Zc).sum(1), (Y * Zc).sum(1)
+        det = sxx * syy - sxy * sxy
+        ok = np.abs(det) > 1e-9 * np.maximum(sxx * syy, 1e-12)
+        safe = np.where(ok, det, 1.0)
+        a = np.where(ok, (sxz * syy - syz * sxy) / safe, 0.0)
+        b = np.where(ok, (syz * sxx - sxz * sxy) / safe, 0.0)
+        c = cz[:, 0] - a * cx[:, 0] - b * cy[:, 0]
+        for j, k in enumerate(idx):
+            out[k] = (float(a[j]), float(b[j]), float(c[j])) if ok[j] else plane_fit(surfaces[k])
+    return out
+
+
 # ------------------------------------------------------------------ the town on the terrain
 
 @dataclass
@@ -376,6 +406,7 @@ class TownGround:
     walls: list = field(default_factory=list)          # quads of 4 [x, y, z]
     exclude: list = field(default_factory=list)        # polygons where the ground keeps its carved shape
     floors: dict = field(default_factory=dict)         # junction -> lowest height it may take (a harbour street)
+    _seg: tuple | None = field(default=None, repr=False)   # street centre lines as arrays, for surface_z
     cuts: list = field(default_factory=list)           # (polygon, floor): ground kept at or below the natural
                                                        # ground and floor there, even beside a town surface
 
@@ -425,6 +456,7 @@ class TownGround:
             if n in index:
                 z[index[n]] = max(z[index[n]], f)
         self.node_z = {n: float(z[index[n]]) for n in nodes}
+        self._seg = None
 
     def edge_z(self, a: int, b: int, p: Point) -> float:
         pa, pb = self.graph.nodes[a], self.graph.nodes[b]
@@ -448,6 +480,45 @@ class TownGround:
             if bz is not None:
                 return bz
         return float(self.hf(*p))
+
+    def surface_z(self, pts) -> list[float]:
+        """Height of the street surface at each point: the graded centre-line heights of the streets near it,
+        blended by distance (Gaussian, SURFACE_SIGMA). Along a street away from junctions it is that street's
+        own ramp; round a junction the streets' grades blend smoothly, so streets that meet at different
+        grades join without steps. The same surface carries streets, junctions, markings and sidewalks."""
+        if not len(pts):
+            return []
+        if self._seg is None:
+            g = self.graph
+            edges = sorted(g.kind)
+            A = np.array([g.nodes[a] for a, _ in edges])
+            B = np.array([g.nodes[b] for _, b in edges])
+            ZA = np.array([self.node_z[a] for a, _ in edges])
+            ZB = np.array([self.node_z[b] for _, b in edges])
+            self._seg = (A, B - A, ZA, ZB - ZA, np.maximum(((B - A) ** 2).sum(1), 1e-12))
+        A, D, ZA, DZ, L2 = self._seg
+        P = np.asarray(pts, float)[:, :2]
+        out = np.empty(len(P))
+        lo, hi = np.minimum(A, A + D), np.maximum(A, A + D)
+        cell, reach = 60.0, 40.0                           # streets further than this hardly weigh in
+        keys = np.floor(P / cell).astype(np.int64)
+        order = np.lexsort((keys[:, 1], keys[:, 0]))
+        ks = keys[order]
+        cut = np.flatnonzero((np.diff(ks, axis=0) != 0).any(1)) + 1
+        for grp in np.split(order, cut):
+            cx, cy = keys[grp[0]] * cell
+            near = np.flatnonzero((lo[:, 0] < cx + cell + reach) & (hi[:, 0] > cx - reach)
+                                  & (lo[:, 1] < cy + cell + reach) & (hi[:, 1] > cy - reach))
+            if not len(near):
+                near = np.arange(len(A))
+            Q = P[grp]
+            rel = Q[:, None, :] - A[near][None]
+            t = np.clip((rel * D[near][None]).sum(2) / L2[near][None], 0.0, 1.0)
+            d2 = ((rel - t[..., None] * D[near][None]) ** 2).sum(2)
+            z = ZA[near][None] + t * DZ[near][None]
+            w = np.exp(-(d2 - d2.min(1, keepdims=True)) / SURFACE_SIGMA ** 2)   # relative to the nearest street
+            out[grp] = (w * z).sum(1) / w.sum(1)
+        return [float(v) for v in out]
 
     def grades(self) -> np.ndarray:
         g = self.graph
@@ -538,7 +609,7 @@ class TownGround:
 
         hf = self.hf
         polys = [[(p[0], p[1]) for p in s] for s in self.surfaces]
-        planes = [plane_fit(s) if len(s) >= 3 else (0.0, 0.0, s[0][2]) for s in self.surfaces]
+        planes = plane_fits(self.surfaces)
         labels = list(range(1, len(polys) + 1))
         lab = _rasterise(polys + self.exclude, hf, labels + [0] * len(self.exclude))
         X, Y = hf.grid()
