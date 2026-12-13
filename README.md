@@ -511,14 +511,24 @@ town.cameras["flythrough"] = flight_path(town, parts["plan"], seconds=12, fps=24
 render_scene(town.scene(), views=("flythrough",), resolution=1280)   # workspace/runs/<id>/flythrough.mp4
 ```
 
-**Cost.** Planning the flight takes about 0.02–0.3 s. Rendering is the cost: in the container (CPU, Workbench, 1280x720) a frame took 1.4 s for town seed 0 (flat, about 1.0 million faces) and 1.9 s for the hill town seed 6, so a 12 s video (288 frames) takes about 7 and 9 minutes, plus 7–8 s to encode. The two videos are 7.3 and 8.5 MB.
+**Cost.** Planning the flight takes about 0.02–0.3 s. Rendering is the cost, and a GPU changes the best engine:
+
+| Where | Detail | Engine (16 samples) | Seconds a frame (1280x720) | 12 s video (288 frames) |
+|---|---|---|---|---|
+| Container, CPU only | low-poly plants, seed 0 | Workbench | 1.4 | about 7 min |
+| Container, CPU only | full-detail plants, seed 0 (7.8 M faces) | Workbench / Cycles / Eevee (64 samples) | 9.5 / 44 / 231 | |
+| RTX 3090, Blender 5.3.1 | full-detail plants, seed 0 | Cycles (OptiX) / Eevee | 2.67 / 0.42 (24-frame test) | |
+| RTX 3090, Blender 5.3.1 | full-detail plants, seed 0 (7.8 M faces) | Eevee | 0.23 | 74 s, 11 MB |
+| RTX 3090, Blender 5.3.1 | full-detail plants, hill town seed 6 (9.1 M faces) | Eevee | 0.26 | 82 s, 13.5 MB |
+
+With a GPU, use Eevee: `python -m urban.generate --seeds 0 --detail full --flythrough --engine EEVEE`. Without one, use Workbench. For video, Eevee and Cycles default to 16 samples (`--samples`), Cycles denoises and uses a GPU when there is one (OptiX, CUDA, HIP, Metal or oneAPI; `--device auto` in `blender/build_scene.py`).
 
 **Limitations.**
 
 - **The flat ground ends.** Flat towns have ground polygons only out to the town extent, so the edge of the green ground shows against the sky on the approach and at the horizon. Terrain towns have a ground mesh to the countryside edge.
 - **One kind of flight.** Always in over one main road and round the centre; there is no choice of street, no low street-level pass and no flight over the river or harbour. The camera does not check for bridges or terrain between it and its target, only for objects below and around it.
 - **Not exposed to agents.** The MCP `render_city` tool still renders stills only (`VIEWS` is unchanged); the video is a command-line and Python feature. Benchmark and measurement renders are unaffected.
-- **Checked in Workbench only.** Eevee and Cycles read the same animated camera but were not rendered here. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
+- **Eevee and Cycles.** Both full-detail videos were rendered in Eevee on an RTX 3090 and checked frame by frame: no black patches or missing objects. Cycles shaded overlapping junction discs on the same ground layer black; Eevee and Cycles now lift ground polygons by 0–3.5 mm by index (Workbench unchanged). On hill towns the graded junction pads show as sharp ledges at eye level in Eevee, and the camera passes close to roofs and crowns at the end of the circle. Both encoders were checked: `ffmpeg` and, with no `ffmpeg` on the PATH, Blender's sequencer (H.264, every frame present).
 
 ## City specifications and the MCP server
 
