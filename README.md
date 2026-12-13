@@ -445,6 +445,8 @@ Two new settings, both off by default. With the defaults the scene JSON is byte-
 
 The planning-benchmark oracle is unchanged at 75 of 100 towns (re-run): no benchmark spec sets the new fields. No agent run was made with them. The planner prompt maps "Mediterranean", "olive groves" and "cypress-lined" to mediterranean, "orchards" and "fruit trees" to orchard, "blossom" and "garden city" to flowering, "alpine" and "spruce" to alpine, and seasons named in the description to `season`.
 
+**Fixed (2026-12-12):** the flowering and mediterranean palettes crashed on rolling, valley, coastal and hill-town terrain without woodland (`KeyError: 'pine'` or `'oak'`). Riverbank trees on terrain drew from the default wood mix, whose species those palettes do not load. They now use only loaded species. Every other combination gives a byte-identical scene (58 of 58 checked), and `tests/test_planting.py` covers both palettes.
+
 **Versions.** Needs flora 0.7 (pinned in `requirements.txt`).
 
 Limitations:
@@ -550,7 +552,7 @@ Configurations: `full` (planner and critic, up to three revisions) and `planner_
 | t07 | a fishing port on the west coast with a harbour, where a river crossed by old stone bridges reaches the sea | coastal, coast west, river, waterfront harbour, arch bridges |
 | t08 | a seaside resort facing south, with a long promenade above a sandy beach and no river | coastal, coast south, no river, waterfront promenade |
 
-The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°), woodland, waterfront kind and bridge style where stated. Intent is judged on the town by the terrain and waterfront notes above. **Oracle: the reference specifications meet the intent in 40 of 40 towns (5 seeds, 49 s with real plants).** The town oracle is still 75 of 100. t07, t08 and t05's waterfront point were added after the agent run below, which covers t01–t06 without the waterfront point and has not been repeated.
+The specification is scored on terrain kind, relief, high-ground and coast direction (within 50°), woodland, waterfront kind and bridge style where stated. Intent is judged on the town by the terrain and waterfront notes above. **Oracle: the reference specifications meet the intent in 40 of 40 towns (5 seeds, 49 s with real plants).** The town oracle is still 75 of 100. t07, t08 and t05's waterfront point were added after the first agent run below, which covers t01–t06 without the waterfront point. The second run covers all eight.
 
 Agent results (gpt-5.6-luna, one run, run by the project owner, before the waterfront points):
 
@@ -561,6 +563,15 @@ Agent results (gpt-5.6-luna, one run, run by the project owner, before the water
 | oracle (reference specification, no LLM) | 1.00 | 1.00 | 100% (of 30 towns) | – | – |
 
 The planner read every terrain point correctly: kind, relief, hill-top and coast direction, and woodland. Every town measured as intended without the critic. The critic revised only once, on t01, and that town still met the intent. **These six descriptions are easy: they don't yet test the critic.** The reference specifications already meet the intent in every town, so no town needs fixing. Harder cases would combine terrain with districts, for example a grid suburb on the far side of a hill, where slopes can squeeze a district.
+
+Second run (gpt-5.6-luna, 2026-12-12, all eight descriptions with the waterfront points, pba 0.8 and flora 0.7 installed):
+
+| Configuration | Planner score | Final score | Intent met | Critic rounds | Time per town |
+|---|---|---|---|---|---|
+| planner only | 1.00 | 1.00 | 100% (8/8) | – | 4 s |
+| planner + critic | 1.00 | 1.00 | 100% (8/8) | 0.4 | 10 s |
+
+The planner also read the two new coastal cases right: the west-coast harbour with arch bridges (t07) and the south-facing promenade with no river (t08). The critic revised t01, t03 and t06 once each, and each still met the intent. The conclusion above stands: these cases do not yet test the critic.
 
 ### Results (gpt-5.6-luna, 20 descriptions)
 
@@ -573,6 +584,7 @@ The planner read every terrain point correctly: kind, relief, hill-top and coast
 - **The planner reads descriptions correctly.** Every intended point was right in all 20 specifications: rivers and their courses, sizes, roads, block sizes, parks, and each district's direction and character, including "medieval core" as the old town at the centre rather than a district. (Scores are after one change to the benchmark: the first version counted any district that was not asked for as a miss, which marked down three reasonable readings, such as old-town districts all round for "winding lanes all round its little centre". Only an unrequested grid now counts.)
 - **The critic closes the gap between a correct specification and a town that shows it.** Without it, 8 of 20 towns had a requested district squeezed too small to read by the river, the main roads or the old town, even though the specification was right. With it, all 20 were fixed, in one or two revisions, mostly by enlarging the town or moving the river. No revision made a town worse.
 - **Caveat:** the critic is guided by the same measurements that judge intent, so 100% shows that it acts on them well, not that the towns would satisfy a human reader in every case. A human rating of the plan views would be the stronger test; the plan views of every run are kept in `workspace/runs/`. One run per description; LLM output varies between runs. Per-description results: [`docs/results/benchmark_run1.csv`](docs/results/benchmark_run1.csv).
+- **Second run** (2026-12-12, same model, pba 0.8 and flora 0.7 installed): planner + critic met the intent in 20 of 20 towns again (0.3 critic rounds, 10 s per town), and planner only in 16 of 20 (c06, c08, c16 and c19 missed), against 12 of 20 in the first run. Every planner specification scored 1.00 again. The gap between the runs is the spread of LLM output from run to run, so the planner-only rate is best read as 60–80%.
 
 ```bash
 python -m urban.benchmark oracle --seeds 5                      # the ceiling, no LLM

@@ -240,7 +240,9 @@ def make_generated_town(spec: TownSpec | None = None, plants: dict[str, dict] | 
     site, slope_at = _habitat(tg, spec) if tg is not None else (None, None)
     # by the water the bank trees, on the drier valley sides away from it the woodland species as well
     wood = spec.wood_mix or WOOD_MIX
-    BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + wood.get(k, 0) for k in {**spec.bank_mix, **wood}}
+    # only species in the catalog: without woodland the wood species are not loaded, and a planting palette's
+    # wood mix may name species its other mixes do not (flowering, mediterranean), so those are left out here
+    BANK_AND_WOOD = {k: spec.bank_mix.get(k, 0) * 3 + wood.get(k, 0) for k in {**spec.bank_mix, **wood} if k in keys}
     groups: Counter = Counter()
     all_lots: list[Lot] = []
     frontages, park_sites = [], []               # for furniture and boundaries, after the layout
