@@ -133,9 +133,10 @@ def blender_executable() -> str:
 
 def render_scene(scene: dict, workspace: Path = Path("workspace"), views=("aerial", "top"), resolution: int = 1600,
                  engine: str = "WORKBENCH", run_id: str | None = None, save_blend: Path | None = None,
-                 timeout_s: int = 600) -> RenderResult:
+                 timeout_s: int = 600, samples: int | None = None, device: str = "cpu") -> RenderResult:
     """Render a scene payload in one headless Blender process. View "flythrough" renders the scene's
-    flight (urban.flythrough) as PNG frames and flythrough.mp4; resolution is then the video's width."""
+    flight (urban.flythrough) as PNG frames and flythrough.mp4; resolution is then the video's width.
+    samples: Eevee / Cycles samples a pixel (Cycles then denoises); device "auto": Cycles on a GPU if any."""
     bad = [v for v in views if v not in VIEWS + VIDEO_VIEWS]
     if bad:
         raise ValueError(f"unknown views {bad}; choose from {list(VIEWS + VIDEO_VIEWS)}")
@@ -149,6 +150,10 @@ def render_scene(scene: dict, workspace: Path = Path("workspace"), views=("aeria
     cmd = [blender_executable(), "-b", "--factory-startup", "--python", str(SCRIPT), "--",
            "--scene", str(scene_path), "--out-dir", str(out_dir), "--views", ",".join(views),
            "--resolution", str(resolution), "--engine", engine]
+    if samples:
+        cmd += ["--samples", str(int(samples))]
+    if device != "cpu":
+        cmd += ["--device", device]
     if save_blend:
         cmd += ["--save-blend", str(Path(save_blend).resolve())]
     try:

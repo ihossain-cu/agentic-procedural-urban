@@ -1154,6 +1154,8 @@ def main() -> None:
     p.add_argument("--seconds", type=float, default=12.0, help="fly-through length (s)")
     p.add_argument("--fps", type=int, default=24, help="fly-through frames per second")
     p.add_argument("--video-width", type=int, default=1280, help="fly-through width in pixels (16:9)")
+    p.add_argument("--samples", type=int, default=None,
+                   help="Eevee / Cycles samples a pixel (fly-through default 16, denoised in Cycles)")
     p.add_argument("--save-blend")
     p.add_argument("--workspace", default="workspace")
     args = p.parse_args()
@@ -1208,9 +1210,11 @@ def main() -> None:
             tag = "" if terrain is None else f"_{args.terrain}"
             res = render_scene(town.scene(), Path(args.workspace), views=("flythrough",), resolution=args.video_width,
                                engine=args.engine, run_id=f"flythrough_{seed}{tag}",
-                               timeout_s=max(600, int(30 * args.seconds * args.fps)))
+                               timeout_s=max(600, int(60 * args.seconds * args.fps)),
+                               samples=args.samples or (16 if args.engine != "WORKBENCH" else None), device="auto")
             v = res.stats["flythrough"]
-            print(f"   fly-through: {v['frames']} frames at {v['size'][0]}x{v['size'][1]}, {v['frame_seconds']} s a frame, "
+            print(f"   fly-through: {v['frames']} frames at {v['size'][0]}x{v['size'][1]}, {res.stats.get('engine')} "
+                  f"{res.stats.get('device', '')}, {v['frame_seconds']} s a frame, "
                   f"total {time.time() - t1:.0f} s")
             print(f"   video: {v['video'] or 'no encoder found; frames in ' + v['frames_dir']}")
 

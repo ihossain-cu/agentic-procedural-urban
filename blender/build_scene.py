@@ -37,6 +37,10 @@ def parse_args():
     p.add_argument("--resolution", type=int, default=1600)
     p.add_argument("--engine", default="WORKBENCH", choices=["WORKBENCH", "EEVEE", "CYCLES"])
     p.add_argument("--save-blend", default=None)
+    p.add_argument("--samples", type=int, default=None,
+                   help="Eevee / Cycles samples a pixel (default: Cycles 64, Eevee Blender's own); Cycles denoises")
+    p.add_argument("--device", default="cpu", choices=["cpu", "auto"],
+                   help="Cycles: auto uses a GPU (OptiX, CUDA, HIP, Metal, oneAPI) when there is one")
     return p.parse_args(argv)
 
 
@@ -75,8 +79,11 @@ def placed_bbox(box, pl):
     return min(xs), max(xs), min(ys), max(ys), pz + z1 * sc, pz
 
 
-def add_ground(polys, mats, coll):
-    """Flat polygons as one mesh with a material per (role, colour); returns their 2-D extent."""
+def add_ground(polys, mats, coll, separate=False):
+    """Flat polygons as one mesh with a material per (role, colour); returns their 2-D extent. separate
+    (Eevee / Cycles): lift each polygon by 0-3.5 mm by its index, so overlapping polygons on the same layer
+    (two junction discs, say) are not coplanar; Cycles shades coplanar overlaps black. Workbench draws them
+    as they are."""
     if not polys:
         return None
     verts, faces, fmat, mat_list, index = [], [], [], [], {}
@@ -87,7 +94,7 @@ def add_ground(polys, mats, coll):
             index[key] = len(mat_list)
             mat_list.append(mats.get(key[0], key[1], pbr))
         base = len(verts)
-        dz = poly.get("z", 0.0)
+        dz = poly.get("z", 0.0) + (0.0005 * (len(faces) % 8) if separate else 0.0)
         verts += [(p[0], p[1], (p[2] if len(p) > 2 else 0.0) + dz) for p in poly["points"]]
         faces.append(tuple(range(base, base + len(poly["points"]))))
         fmat.append(index[key])
@@ -238,7 +245,28 @@ def _render_animation(vscene):
         bpy.ops.render.render(animation=True, scene=vscene.name)
 
 
-def setup_render(scene, engine, res):
+def use_gpu(scene):
+    """Cycles on the first GPU backend that has a device; returns its name, or "CPU"."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+    except KeyError:
+        return "CPU"
+    for backend in ("OPTIX", "CUDA", "HIP", "METAL", "ONEAPI"):
+        try:
+            prefs.compute_device_type = backend
+        except TypeError:
+            continue
+        prefs.get_devices()
+        gpus = [d for d in prefs.devices if d.type == backend]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == backend
+            scene.cycles.device = "GPU"
+            return backend
+    return "CPU"
+
+
+def setup_render(scene, engine, res, samples=None, device="cpu"):
     if engine == "WORKBENCH":
         scene.render.engine = "BLENDER_WORKBENCH"
         shading = scene.display.shading
@@ -256,9 +284,15 @@ def setup_render(scene, engine, res):
                     break
                 except TypeError:
                     continue
+            if samples:
+                scene.eevee.taa_render_samples = samples
         else:
             scene.render.engine = "CYCLES"
-            scene.cycles.samples = 64
+            scene.cycles.samples = samples or 64
+            if samples:
+                scene.cycles.use_denoising = True
+            if device == "auto":
+                scene["device"] = use_gpu(scene)
         sun = bpy.data.objects.new("sun", bpy.data.lights.new("sun", "SUN"))
         sun.data.energy = 3.0
         sun.rotation_euler = (math.radians(50), 0, math.radians(30))
@@ -322,7 +356,7 @@ def main():
     nfaces = {k: len(d["faces"]) for k, d in spec["meshes"].items()}
 
     bounds = [math.inf, -math.inf, math.inf, -math.inf, -math.inf, math.inf]
-    ground = add_ground(spec.get("ground") or [], mats, coll)   # framing follows the objects, not the countryside
+    ground = add_ground(spec.get("ground") or [], mats, coll, separate=args.engine != "WORKBENCH")   # framing follows the objects, not the countryside
     add_terrain(spec.get("terrain"), mats, coll)
     faces = 0
     for n, inst in enumerate(spec["instances"]):
@@ -349,7 +383,7 @@ def main():
     bounds = [bounds[0] - pad, bounds[1] + pad, bounds[2] - pad, bounds[3] + pad, bounds[4], bounds[5]]  # flat: base 0
     t_build = time.time() - t0
 
-    setup_render(scene, args.engine, args.resolution)
+    setup_render(scene, args.engine, args.resolution, args.samples, args.device)
     t1 = time.time()
     renders = {}
     video = {}
@@ -384,7 +418,8 @@ def main():
             "extent_m": [round(bounds[1] - bounds[0], 1), round(bounds[3] - bounds[2], 1), round(bounds[4] - bounds[5], 1)],
             "terrain_meshes": len(spec.get("terrain") or []),
             "build_seconds": round(t_build, 2), "render_seconds": round(t_render, 2),
-            "blender_version": bpy.app.version_string,
+            "blender_version": bpy.app.version_string, "engine": scene.render.engine,
+            **({"device": scene["device"]} if "device" in scene else {}),
             **({"flythrough": video} if video else {}),
         }, fh, indent=2)
 
